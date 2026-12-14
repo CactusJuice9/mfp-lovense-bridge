@@ -1,6 +1,6 @@
 #:plugin
 #:name LovenseOSR
-#:version 1.5.1
+#:version 1.5.2
 #:author CactusJuice
 #:url https://github.com/CactusJuice9/mfp-lovense-bridge
 #:description Lets games with Lovense integration drive MFP axes (OSR / T-code) by pretending to be Lovense Remote's Game Mode API.
@@ -404,6 +404,9 @@ public class LovenseOSRPlugin : PluginBase
     public string ServerStatus { get => _serverStatus; private set => SetAndNotify(ref _serverStatus, value); }
     /// <summary>What to type into the game's Lovense settings (IP + port), shown in the panel.</summary>
     public string ConnectInfo { get => _connectInfo; private set => SetAndNotify(ref _connectInfo, value); }
+    /// <summary>Panel line: just the IP and ports, e.g. "IP 127.0.0.1    Port 20010    HTTPS 30010".</summary>
+    public string ConnectLine { get => _connectLine; private set => SetAndNotify(ref _connectLine, value); }
+    private string _connectLine = "";
     /// <summary>One-line version for the toolbar, e.g. "Game: 127.0.0.1 : 20010".</summary>
     public string ConnectShort { get => _connectShort; private set => SetAndNotify(ref _connectShort, value); }
     public string Activity { get => _activity; private set => SetAndNotify(ref _activity, value); }
@@ -562,6 +565,7 @@ public class LovenseOSRPlugin : PluginBase
         var (info, shortInfo) = FormatConnectInfo(httpPort, httpsPort, lanIps);
         ConnectInfo = info;
         ConnectShort = shortInfo;
+        ConnectLine = FormatConnectLine(httpPort, httpsPort, lanIps);
         foreach (var line in info.Split('\n')) AddLog(line);
     }
 
@@ -578,6 +582,16 @@ public class LovenseOSRPlugin : PluginBase
         if (lanIps.Count > 0)
             sb.Append($"\nGame on another device on your network: IP {string.Join(" or ", lanIps)}   Port {port}");
         return (sb.ToString(), $"Game: 127.0.0.1 : {port}");
+    }
+
+    public static string FormatConnectLine(int httpPort, int httpsPort, IReadOnlyList<string> lanIps)
+    {
+        if (httpPort <= 0 && httpsPort <= 0) return "Not listening (see the log in Settings)";
+        var parts = new List<string> { "IP 127.0.0.1" };
+        if (httpPort > 0) parts.Add($"Port {httpPort}");
+        if (httpsPort > 0) parts.Add($"HTTPS {httpsPort}");
+        if (lanIps.Count > 0) parts.Add($"LAN IP {string.Join(" / ", lanIps)}");
+        return string.Join("    ", parts);
     }
 
     /// <summary>IPv4 addresses of network adapters that are up (best guess first: ones with a gateway).</summary>

@@ -89,6 +89,9 @@ internal static class Program
         Check(info.Contains("IP 192.168.1.20   Port 20010") && !info.Contains("30010"), "lan: " + info);
         (info, shortInfo) = LovenseOSRPlugin.FormatConnectInfo(0, 0, new List<string>());
         Check(info.StartsWith("Not listening") && shortInfo == "Game: not listening", "none: " + info);
+        Check(LovenseOSRPlugin.FormatConnectLine(20010, 30010, new List<string>()) == "IP 127.0.0.1    Port 20010    HTTPS 30010", "panel line");
+        Check(LovenseOSRPlugin.FormatConnectLine(20010, 0, new List<string> { "192.168.1.20" }) == "IP 127.0.0.1    Port 20010    LAN IP 192.168.1.20", "panel line, LAN");
+        Check(LovenseOSRPlugin.FormatConnectLine(0, 0, new List<string>()).StartsWith("Not listening"), "panel line, none");
     }
 
     private static void SettingsUpgrade()

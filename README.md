@@ -9,9 +9,9 @@ were Lovense Remote, and the plugin drives an MFP axis instead — so an OSR / S
  Game (Lovense integration)  --HTTP POST /command-->  LovenseOSR plugin (inside MFP)  -->  MFP  -->  OSR (T-code)
 ```
 
-In MFP the plugin only takes a few lines (what to enter in the game); the **gear** on the right opens the settings:
+In MFP the plugin takes one line: the IP and ports to enter in the game (hover the (i) for details). The **gear** on the right opens the settings:
 
-![The LovenseOSR section in MultiFunPlayer: connect info and the settings gear](docs/mfp-panel.png)
+![The LovenseOSR section in MultiFunPlayer: IP and ports, and the settings gear](docs/mfp-panel.png)
 
 The settings have their own window (in MFP's theme colours, frame included), so MFP's window doesn't grow:
 
