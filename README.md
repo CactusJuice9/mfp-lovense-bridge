@@ -20,7 +20,6 @@ by **CactusJuice** · [MIT license](LICENSE) · <https://github.com/CactusJuice9
 | MFP 1.34.4 (Patreon) | **Tested end-to-end**: game-style commands → plugin → MFP → T-code on MFP's UDP output (captured and checked) |
 | MFP 1.34.7 (Patreon) | **Tested live**: loads at startup, answers game commands over HTTP/HTTPS, drives L0 (short strokes at low intensity, full 0–100 % at max) and hands L0 back after Stop. Needs the .NET 11 Desktop Runtime |
 | Third Crisis | Uses Lovense's Unity SDK (`http(s)://<ip>:<port>/command`). Not yet tried with the real game |
-| SpunkStock: Music Festival | The installed Steam build contains **no Lovense code** (checked all its DLLs) — Lovense support may be in another build |
 | Real OSR hardware | Not tested yet (no device connected) |
 
 ## Install
