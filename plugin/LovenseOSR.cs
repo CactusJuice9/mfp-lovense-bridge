@@ -1,6 +1,6 @@
 #:plugin
 #:name LovenseOSR
-#:version 1.2.0
+#:version 1.3.0
 #:author CactusJuice
 #:url https://github.com/CactusJuice9/mfp-lovense-bridge
 #:description Lets games with Lovense integration drive MFP axes (OSR / T-code) by pretending to be Lovense Remote's Game Mode API.
@@ -65,7 +65,7 @@ public class LovenseOSRPlugin : PluginBase
     private bool _invert;
     private double _levelSmoothingSec = 0.3;
     private int _safetyTimeoutSec;
-    private string _toyName = "solace pro";
+    private string _toy = LovenseToys.AllKey;
     private bool _takeControl = true;
 
     [JsonProperty] public bool Enabled { get => _enabled; set { if (SetAndNotify(ref _enabled, value)) { _serverDirty = true; if (!value) Engine.StopAll(); } } }
@@ -91,8 +91,32 @@ public class LovenseOSRPlugin : PluginBase
     public LovenseNumberFields Fields => _fields ??= new LovenseNumberFields(this);
     private LovenseNumberFields _fields;
 
-    /// <summary>Toy name box: empty = the default, shown again once the box is left.</summary>
-    public string ToyNameText { get => _toyName; set { ToyName = value; Echo(); } }
+    /// <summary>Toy dropdown: the Lovense toy the game sees. Only its functions are reported to the game
+    /// and listed in the routing grid. "all" = every function, reported as a Solace Pro.</summary>
+    public IReadOnlyList<LovenseToy> Toys => LovenseToys.All;
+    [JsonProperty] public string Toy
+    {
+        get => _toy;
+        set { if (value != null && SetAndNotify(ref _toy, LovenseToys.Find(value).Key)) { NotifyOfPropertyChange(nameof(ToyName)); ApplyToy(); } }
+    }
+    /// <summary>Model name reported to the game (GetToys / GetToyName).</summary>
+    public string ToyName => LovenseToys.Find(_toy).ReportedName;
+
+    private void ApplyToy()
+    {
+        var toy = LovenseToys.Find(_toy);
+        Engine.ToyName = toy.ReportedName;
+        Engine.ShortFunctions = toy.ShortFunctions;
+        Engine.FullFunctions = toy.FullFunctions;
+        if (_routeRows != null)
+            foreach (var row in _routeRows)
+            {
+                row.Shown = toy.Has(row.Channel);
+                row.Label = LovenseChannels.LabelFor(row.Channel, toy);
+            }
+        if (_positionRow != null) _positionRow.Shown = toy.Position;
+        UpdateRoutingInfo();
+    }
     public string DefaultHttpPortHint => DefaultHttpPort.ToString();
     public string DefaultHttpsPortHint => DefaultHttpsPort.ToString();
 
@@ -117,11 +141,11 @@ public class LovenseOSRPlugin : PluginBase
             if (!SetAndNotify(ref _axisName, (value ?? "").Trim())) return;
             EnsureAxisOption(_axisName);
             NotifyOfPropertyChange(nameof(StrokeAxisChoice));
-            // A function already sent to this axis now means the same as "Speed → <axis>".
+            // A function already sent to this axis now means the same as "Stroker Axis Speed (<axis>)".
             if (_routeRows != null && _axisName.Length > 0)
                 foreach (var row in _routeRows.Where(r => r.Target.Equals(_axisName, StringComparison.OrdinalIgnoreCase)))
                     row.Target = LovenseChannels.Stroke;
-            RefreshRouteOptions(); // "Speed → L0" labels name the stroke axis, and it leaves the function lists
+            RefreshRouteOptions(); // "Stroker Axis Speed (L0)" labels name the stroker axis, and it leaves the function lists
             _positionRow?.SetStrokeAxis(_axisName);
             UpdateRoutingInfo();
         }
@@ -140,14 +164,21 @@ public class LovenseOSRPlugin : PluginBase
     private BindableCollection<string> _strokeAxisOptions;
 
     /// <summary>One dropdown per Lovense function: Stroke / Stroke length (Depth) / Off / an axis.</summary>
-    public List<LovenseRouteRow> RouteRows => _routeRows ??= CreateRouteRows();
+    public List<LovenseRouteRow> RouteRows
+    {
+        get
+        {
+            if (_routeRows == null) { _routeRows = CreateRouteRows(); ApplyToy(); }
+            return _routeRows;
+        }
+    }
 
-    /// <summary>What the routing grid shows: a fixed "Position → L0" line (Position / PatternV2 always
+    /// <summary>What the routing grid shows: a fixed "Position: Stroker Axis (L0)" line (Position / PatternV2 always
     /// move the stroke axis directly, nothing to choose), then one dropdown per function.</summary>
     public List<LovenseRouteRow> PanelRows => _panelRows ??= [PositionRow, .. RouteRows];
     private List<LovenseRouteRow> _panelRows;
     public LovenseRouteRow PositionRow => _positionRow ??= LovenseRouteRow.Fixed("Position",
-        "Position and PatternV2 commands (stroker games) are positions: they always move the stroke axis directly.", _axisName);
+        "Position / PatternV2 0-100 (stroker games, Solace Pro): a position, so it always moves the Stroker Axis directly.", _axisName, LovenseToys.Find(_toy).Position);
     private LovenseRouteRow _positionRow;
     private List<LovenseRouteRow> _routeRows;
 
@@ -187,7 +218,7 @@ public class LovenseOSRPlugin : PluginBase
     }
 
     /// <summary>Values a function's dropdown offers. The stroke axis itself is left out: a function sent
-    /// there would fight the stroke ("Speed → L0" / "Depth → L0" are the ways to drive it).</summary>
+    /// there would fight the stroke ("Stroker Axis Speed / Depth" are the ways to drive it).</summary>
     public static List<string> RouteOptions(int channel, IEnumerable<string> axes, string strokeAxis = null)
     {
         axes = axes.Where(a => string.IsNullOrEmpty(strokeAxis) || !a.Equals(strokeAxis, StringComparison.OrdinalIgnoreCase));
@@ -252,8 +283,8 @@ public class LovenseOSRPlugin : PluginBase
     {
         if (_routeRows == null) return;
         var notes = new List<string>();
-        if (string.IsNullOrEmpty(_axisName) && RouteRows.Any(r => r.Target is LovenseChannels.Stroke or LovenseChannels.StrokeLength or LovenseChannels.LikeMotor1))
-            notes.Add("No stroke axis selected: functions set to Speed / Depth do nothing.");
+        if (string.IsNullOrEmpty(_axisName) && RouteRows.Any(r => r.Shown && r.Target is LovenseChannels.Stroke or LovenseChannels.StrokeLength or LovenseChannels.LikeMotor1))
+            notes.Add("No Stroker Axis selected: functions set to Stroker Axis Speed / Depth do nothing.");
         RoutingInfo = string.Join("\n", notes);
     }
 
@@ -261,7 +292,7 @@ public class LovenseOSRPlugin : PluginBase
     private List<LovenseRouteRow> CreateRouteRows()
     {
         _routeRows = Enumerable.Range(0, LovenseChannels.Count)
-            .Select(c => new LovenseRouteRow(c, LovenseChannels.All[c].Label, RouteOptions(c, _axisNames, _axisName), _axisName, LovenseChannels.DefaultRoute(c), OnRouteChanged))
+            .Select(c => new LovenseRouteRow(c, LovenseChannels.All[c].Label, LovenseChannels.All[c].Hint, RouteOptions(c, _axisNames, _axisName), _axisName, LovenseChannels.DefaultRoute(c), OnRouteChanged))
             .ToList();
         OnRouteChanged();
         return _routeRows;
@@ -284,16 +315,13 @@ public class LovenseOSRPlugin : PluginBase
     [JsonProperty] public double LevelSmoothingSec { get => _levelSmoothingSec; set => SetAndNotify(ref _levelSmoothingSec, Math.Clamp(value, 0, 5)); }
     /// <summary>Stop if the game sends nothing for this many seconds. 0 = never.</summary>
     [JsonProperty] public int SafetyTimeoutSec { get => _safetyTimeoutSec; set => SetAndNotify(ref _safetyTimeoutSec, Math.Clamp(value, 0, 3600)); }
-    /// <summary>Toy model name reported to the game. Default "solace pro" (a stroker: Lovense's SDK lists it
-    /// with Thrusting + Position, so games with position support use it). "lush" = plain vibrator.</summary>
     /// <summary>While the game drives an axis, turn off that axis's MFP motion provider, script and
     /// auto-home (MFP ignores or overrides external values otherwise); restored when the game goes idle.</summary>
     [JsonProperty] public bool TakeControl { get => _takeControl; set { if (SetAndNotify(ref _takeControl, value) && !value) _releaseRequested = true; } }
-    [JsonProperty] public string ToyName { get => _toyName; set { if (SetAndNotify(ref _toyName, string.IsNullOrWhiteSpace(value) ? "solace pro" : value.Trim())) Engine.ToyName = _toyName; } }
 
     /// <summary>Settings format version, for one-time upgrades of saved configs.</summary>
     [JsonProperty] public int SettingsVersion { get; set; } = CurrentSettingsVersion;
-    private const int CurrentSettingsVersion = 3;
+    private const int CurrentSettingsVersion = 4;
 
     /// <summary>MFP loads/saves [JsonProperty] settings here; upgrade old configs before they are applied.</summary>
     public override void HandleSettings(JObject settings, SettingsAction action)
@@ -322,6 +350,16 @@ public class LovenseOSRPlugin : PluginBase
             if (!string.IsNullOrEmpty(vib) && settings["Routes"] == null)
                 settings["Routes"] = new JObject { ["Vibrate1"] = vib };
             settings.Remove("VibrateAxisName");
+        }
+        if (version < 4)
+        {
+            // The free "toy name" box became the Toy dropdown. "solace pro" was the default, which
+            // reported every function: that is now "All functions". A known toy name picks that toy.
+            var name = ((string)settings["ToyName"])?.Trim() ?? "";
+            var toy = LovenseToys.All.FirstOrDefault(t => t.Key != LovenseToys.AllKey && t.Key.Equals(name, StringComparison.OrdinalIgnoreCase));
+            if (settings["Toy"] == null)
+                settings["Toy"] = toy == null || toy.Key == "solace pro" ? LovenseToys.AllKey : toy.Key;
+            settings.Remove("ToyName");
         }
         settings["SettingsVersion"] = CurrentSettingsVersion;
     }
@@ -355,7 +393,7 @@ public class LovenseOSRPlugin : PluginBase
 
     protected override void OnInitialize()
     {
-        Engine.ToyName = _toyName;
+        ApplyToy();
         Engine.Logger = AddLog;
         _ = RouteRows;
         var saved = _axisNames.Except(DefaultAxisNames(), StringComparer.OrdinalIgnoreCase);
@@ -536,6 +574,7 @@ public class LovenseOSRPlugin : PluginBase
             ["enabled"] = _enabled,
             ["server"] = ServerStatus,
             ["connect"] = ConnectInfo,
+            ["toy"] = _toy,
             ["mode"] = s.Mode.ToString(),
             ["intensity"] = Math.Round(s.Level * 20, 2),
             ["channels"] = new JObject(Enumerable.Range(0, LovenseChannels.Count).Select(c => new JProperty(LovenseChannels.All[c].Key,
@@ -813,7 +852,7 @@ public sealed class LovenseNumberFields(object owner) : PropertyChangedBase
     }
 }
 
-/// <summary>A dropdown entry: the saved value ("Stroke", "V0", ...) and what the panel shows ("Speed → L0", "V0").</summary>
+/// <summary>A dropdown entry: the saved value ("Stroke", "V0", ...) and what the panel shows ("Stroker Axis Speed (L0)", "V0").</summary>
 public sealed class LovenseRouteOption(string value, string display) : PropertyChangedBase
 {
     private string _display = display;
@@ -830,21 +869,29 @@ public sealed class LovenseRouteRow : PropertyChangedBase
     private string _strokeAxis;
     private List<string> _wanted = [];
 
-    public LovenseRouteRow(int channel, string label, List<string> options, string strokeAxis, string target, Action changed)
+    public LovenseRouteRow(int channel, string label, string toolTip, List<string> options, string strokeAxis, string target, Action changed)
     {
         Channel = channel;
-        Label = label;
+        _label = label;
+        ToolTip = toolTip;
         _target = target;
         _changed = changed;
         SetOptions(options, strokeAxis);
     }
 
     public int Channel { get; }
-    public string Label { get; }
+    private string _label;
+    /// <summary>"Vibrate" for a one-motor toy, "Vibrate 1" when the toy has more motors.</summary>
+    public string Label { get => _label; set => SetAndNotify(ref _label, value); }
 
-    // A fixed line (no dropdown): text only, e.g. "Position → L0".
+    /// <summary>Only the functions of the selected toy are shown.</summary>
+    private bool _shown = true;
+    public bool Shown { get => _shown; set { if (SetAndNotify(ref _shown, value)) NotifyOfPropertyChange(nameof(RowVisibility)); } }
+    public System.Windows.Visibility RowVisibility => _shown ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed;
+
+    // A fixed line (no dropdown): text only, e.g. "Stroker Axis (L0)".
     public bool IsFixed { get; private init; }
-    public string ToolTip { get; private init; }
+    public string ToolTip { get; }
     public System.Windows.Visibility ChoiceVisibility => IsFixed ? System.Windows.Visibility.Collapsed : System.Windows.Visibility.Visible;
     public System.Windows.Visibility FixedVisibility => IsFixed ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed;
     private string _fixedText = "";
@@ -865,15 +912,15 @@ public sealed class LovenseRouteRow : PropertyChangedBase
     }
     public string FixedText { get => _fixedText; private set => SetAndNotify(ref _fixedText, value); }
 
-    public static LovenseRouteRow Fixed(string label, string toolTip, string strokeAxis)
+    public static LovenseRouteRow Fixed(string label, string toolTip, string strokeAxis, bool shown = true)
     {
-        var row = new LovenseRouteRow(-1, label, [], strokeAxis, LovenseChannels.Off, null) { IsFixed = true, ToolTip = toolTip };
+        var row = new LovenseRouteRow(-1, label, toolTip, [], strokeAxis, LovenseChannels.Off, null) { IsFixed = true, Shown = shown };
         row.SetStrokeAxis(strokeAxis);
         return row;
     }
 
     public void SetStrokeAxis(string strokeAxis)
-        => FixedText = $"{Label} → {(string.IsNullOrEmpty(strokeAxis) ? "(no stroke axis)" : strokeAxis)}";
+        => FixedText = $"Stroker Axis ({(string.IsNullOrEmpty(strokeAxis) ? "off" : strokeAxis)})";
 
     /// <summary>What the dropdown lists (its SelectedValue is Target). Only changed on the UI thread
     /// (MFP loads settings on another thread, and WPF throws if a bound list changes there) and only
@@ -897,12 +944,13 @@ public sealed class LovenseRouteRow : PropertyChangedBase
     /// <summary>Panel text for a saved value: the stroke options name the axis they move.</summary>
     public static string Describe(string value, string strokeAxis)
     {
-        var axis = string.IsNullOrEmpty(strokeAxis) ? "(no stroke axis)" : strokeAxis;
+        var axis = string.IsNullOrEmpty(strokeAxis) ? "off" : strokeAxis;
         return value switch
         {
-            LovenseChannels.Stroke => $"Speed → {axis}",
-            LovenseChannels.StrokeLength => $"Depth → {axis}",
-            _ when !string.IsNullOrEmpty(strokeAxis) && value.Equals(strokeAxis, StringComparison.OrdinalIgnoreCase) => $"Speed → {axis}",
+            LovenseChannels.Stroke => $"Stroker Axis Speed ({axis})",
+            LovenseChannels.StrokeLength => $"Stroker Axis Depth ({axis})",
+            LovenseChannels.LikeMotor1 => "Like Vibrate 1",
+            _ when !string.IsNullOrEmpty(strokeAxis) && value.Equals(strokeAxis, StringComparison.OrdinalIgnoreCase) => $"Stroker Axis Speed ({axis})",
             _ => value,
         };
     }
@@ -981,6 +1029,9 @@ public sealed class LovenseEngine
     public Func<double> Clock = () => ClockSource.Elapsed.TotalMilliseconds;
     public Action<string> Logger = _ => { };
     public string ToyName = "solace pro";
+    /// <summary>Functions reported by GetToys (the selected toy's; by default every function).</summary>
+    public string[] ShortFunctions = LovenseToys.Find(LovenseToys.AllKey).ShortFunctions;
+    public string[] FullFunctions = LovenseToys.Find(LovenseToys.AllKey).FullFunctions;
     public string ToyId = "a0b1c2d3e4f5";
 
     private readonly object _lock = new();
@@ -1037,9 +1088,8 @@ public sealed class LovenseEngine
             ["name"] = ToyName,
             ["battery"] = 100,
             ["nickName"] = "",
-            // Every function, so games that only drive vibrators still send something; "pos" for stroker games.
-            ["shortFunctionNames"] = new JArray("v", "r", "p", "t", "f", "s", "d", "o", "pos"),
-            ["fullFunctionNames"] = new JArray("Vibrate", "Rotate", "Pump", "Thrusting", "Fingering", "Suction", "Depth", "Oscillate", "Position"),
+            ["shortFunctionNames"] = new JArray(ShortFunctions),
+            ["fullFunctionNames"] = new JArray(FullFunctions),
         };
         var toys = new JObject { [ToyId] = toy };
         Logger("Game asked for toys (GetToys).");
@@ -1458,13 +1508,24 @@ public static class LovenseChannels
     public const int Vibrate1 = 0, Vibrate2 = 1, Vibrate3 = 2, Rotate = 3, Thrusting = 4, Oscillate = 5,
                      Pump = 6, Suction = 7, Fingering = 8, Depth = 9, Count = 10;
 
-    /// <summary>Settings key and panel label of every channel, in index order.</summary>
-    public static readonly (string Key, string Label)[] All =
+    /// <summary>Settings key, panel label and hover text of every channel, in index order.</summary>
+    public static readonly (string Key, string Label, string Hint)[] All =
     [
-        ("Vibrate1", "Vibrate / motor 1"), ("Vibrate2", "Vibrate motor 2"), ("Vibrate3", "Vibrate motor 3"),
-        ("Rotate", "Rotate"), ("Thrusting", "Thrusting"), ("Oscillate", "Oscillate"), ("Pump", "Pump"),
-        ("Suction", "Suction"), ("Fingering", "Fingering"), ("Depth", "Depth"),
+        ("Vibrate1", "Vibrate 1", "Vibrate 0-20. A plain Vibrate command drives every motor; Vibrate1 only the first."),
+        ("Vibrate2", "Vibrate 2", "Vibrate2 0-20: the second motor (Edge, Dolce, Gemini). Without its own command it follows Vibrate."),
+        ("Vibrate3", "Vibrate 3", "Vibrate3 0-20: the third motor (Lapis). Without its own command it follows Vibrate."),
+        ("Rotate", "Rotate", "Rotate 0-20: how fast the head spins (Nora, Ridge). A speed, not an angle."),
+        ("Thrusting", "Thrusting", "Thrusting 0-20: thrusting speed (Solace, Gravity)."),
+        ("Oscillate", "Oscillate", "Oscillate 0-20: tapping / oscillating strength (Osci)."),
+        ("Pump", "Pump", "Pump 0-3: air pump contraction (Max). 3 = full."),
+        ("Suction", "Suction", "Suction 0-20: suction strength (Tenera)."),
+        ("Fingering", "Fingering", "Fingering 0-20: come-hither motion (Flexer)."),
+        ("Depth", "Depth", "Depth 0-3: how deep the strokes go (Solace). 3 = full."),
     ];
+
+    /// <summary>Panel label for the selected toy: plain "Vibrate" when it has one motor.</summary>
+    public static string LabelFor(int channel, LovenseToy toy)
+        => channel == Vibrate1 && toy.Key != LovenseToys.AllKey && !toy.Has(Vibrate2) ? "Vibrate" : All[channel].Label;
 
     /// <summary>Route targets besides an axis name.</summary>
     public const string Stroke = "Stroke", StrokeLength = "Stroke length", Off = "Off", LikeMotor1 = "Like motor 1";
@@ -1492,6 +1553,77 @@ public static class LovenseChannels
         c[Suction] = Get('s'); c[Fingering] = Get('f'); c[Depth] = Get('d');
         return c;
     }
+}
+
+// =================================================================================================
+//  Lovense toy models the plugin can pretend to be. Games choose their commands by toy, so reporting
+//  the right model makes the game send the functions you want; only those are listed in the panel.
+// =================================================================================================
+public sealed class LovenseToy(string key, string display, string reportedName, int[] channels, bool position)
+{
+    public string Key { get; } = key;
+    public string Display { get; } = display;
+    public string ReportedName { get; } = reportedName;
+    public int[] Channels { get; } = channels;
+    /// <summary>Position / PatternV2 support (stroker games).</summary>
+    public bool Position { get; } = position;
+    public bool Has(int channel) => Channels.Contains(channel);
+
+    private static readonly (int Channel, string Short, string Full)[] Names =
+    [
+        (LovenseChannels.Vibrate1, "v", "Vibrate"), (LovenseChannels.Rotate, "r", "Rotate"), (LovenseChannels.Pump, "p", "Pump"),
+        (LovenseChannels.Thrusting, "t", "Thrusting"), (LovenseChannels.Fingering, "f", "Fingering"), (LovenseChannels.Suction, "s", "Suction"),
+        (LovenseChannels.Depth, "d", "Depth"), (LovenseChannels.Oscillate, "o", "Oscillate"),
+    ];
+
+    /// <summary>What GetToys reports for this toy.</summary>
+    public string[] ShortFunctions { get; } = Functions(key, channels, position).Short;
+    public string[] FullFunctions { get; } = Functions(key, channels, position).Full;
+
+    private static (string[] Short, string[] Full) Functions(string key, int[] channels, bool position)
+    {
+        var list = Names.Where(n => channels.Contains(n.Channel)).Select(n => (n.Short, n.Full)).ToList();
+        // Multi-motor toys: Vibrate (all motors) plus one VibrateN per motor.
+        if (key != LovenseToys.AllKey && channels.Contains(LovenseChannels.Vibrate2))
+            for (var m = 1; m <= 3; m++)
+                if (channels.Contains(LovenseChannels.Vibrate1 + m - 1)) list.Insert(m, ($"v{m}", $"Vibrate{m}"));
+        if (position) list.Add(("pos", "Position"));
+        return (list.Select(f => f.Item1).ToArray(), list.Select(f => f.Item2).ToArray());
+    }
+
+    public override string ToString() => Display;
+}
+
+public static class LovenseToys
+{
+    public const string AllKey = "all";
+    private const int V1 = LovenseChannels.Vibrate1, V2 = LovenseChannels.Vibrate2, V3 = LovenseChannels.Vibrate3;
+
+    public static readonly LovenseToy[] All =
+    [
+        new(AllKey, "All functions", "solace pro", Enumerable.Range(0, LovenseChannels.Count).ToArray(), true),
+        new("solace pro", "Solace Pro (stroker)", "solace pro", [LovenseChannels.Thrusting, LovenseChannels.Depth], true),
+        new("solace", "Solace (stroker)", "solace", [LovenseChannels.Thrusting, LovenseChannels.Depth], false),
+        new("gravity", "Gravity (thrusting)", "gravity", [V1, LovenseChannels.Thrusting], false),
+        new("lush", "Lush (vibrator)", "lush", [V1], false),
+        new("hush", "Hush (vibrator)", "hush", [V1], false),
+        new("domi", "Domi (wand)", "domi", [V1], false),
+        new("ambi", "Ambi (vibrator)", "ambi", [V1], false),
+        new("edge", "Edge (2 motors)", "edge", [V1, V2], false),
+        new("dolce", "Dolce (2 motors)", "dolce", [V1, V2], false),
+        new("gemini", "Gemini (2 motors)", "gemini", [V1, V2], false),
+        new("lapis", "Lapis (3 motors)", "lapis", [V1, V2, V3], false),
+        new("nora", "Nora (vibrate + rotate)", "nora", [V1, LovenseChannels.Rotate], false),
+        new("ridge", "Ridge (vibrate + rotate)", "ridge", [V1, LovenseChannels.Rotate], false),
+        new("max", "Max (vibrate + air pump)", "max", [V1, LovenseChannels.Pump], false),
+        new("osci", "Osci (oscillate)", "osci", [LovenseChannels.Oscillate], false),
+        new("flexer", "Flexer (vibrate + fingering)", "flexer", [V1, LovenseChannels.Fingering], false),
+        new("tenera", "Tenera (suction)", "tenera", [LovenseChannels.Suction], false),
+    ];
+
+    /// <summary>The toy with this key (case ignored); anything unknown is "All functions".</summary>
+    public static LovenseToy Find(string key)
+        => All.FirstOrDefault(t => t.Key.Equals((key ?? "").Trim(), StringComparison.OrdinalIgnoreCase)) ?? All[0];
 }
 
 // =================================================================================================

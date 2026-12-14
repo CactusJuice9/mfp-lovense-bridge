@@ -18,6 +18,15 @@
             <Setter Property="Margin" Value="0 2 20 2"/>
             <Setter Property="HorizontalAlignment" Value="Left"/>
         </Style>
+        <!-- (i) icon: the explanation shows on hover -->
+        <Style x:Key="Info" TargetType="Border">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="Margin" Value="0 0 12 0"/>
+            <Setter Property="Cursor" Value="Help"/>
+            <Setter Property="ToolTipService.InitialShowDelay" Value="100"/>
+            <Setter Property="ToolTipService.ShowDuration" Value="60000"/>
+        </Style>
     </plugin:PluginViewBase.Resources>
 
     <plugin:PluginViewBase.ToolBarContent>
@@ -31,12 +40,19 @@
 
     <StackPanel>
         <TextBlock Text="{Binding ConnectInfo}" TextWrapping="Wrap" FontWeight="Bold" FontSize="14" Margin="0 0 0 6"/>
-        <TextBlock TextWrapping="Wrap" Margin="0 0 0 10" Opacity="0.8">
-            Close the real Lovense Remote app first (it uses the same ports).
-            While the game plays, the plugin turns off the axis's motion provider, script and auto-home in MFP and restores them afterwards.
-        </TextBlock>
-
-        <TextBlock Text="{Binding ServerStatus, StringFormat=Server: {0}}" Margin="0 0 0 10"/>
+        <StackPanel Orientation="Horizontal" Margin="0 0 0 10">
+            <TextBlock Text="{Binding ServerStatus, StringFormat=Server: {0}}" VerticalAlignment="Center" Margin="0 0 8 0"/>
+            <Border Style="{StaticResource Info}">
+                <material:PackIcon Kind="InformationOutline" Width="16" Height="16" Opacity="0.8"/>
+                <Border.ToolTip>
+                    <TextBlock TextWrapping="Wrap" MaxWidth="420">
+                        Close the real Lovense Remote app first (it uses the same ports).
+                        <LineBreak/><LineBreak/>
+                        While the game plays, the plugin turns off the axis's motion provider, script and auto-home in MFP and restores them afterwards.
+                    </TextBlock>
+                </Border.ToolTip>
+            </Border>
+        </StackPanel>
 
         <WrapPanel>
             <TextBlock Style="{StaticResource Label}" Text="HTTP port"/>
@@ -52,17 +68,35 @@
         <Separator Margin="0 10"/>
 
         <WrapPanel>
-            <TextBlock Style="{StaticResource Label}" Text="Stroke axis"/>
-            <ComboBox Style="{StaticResource Choice}" Width="80" ItemsSource="{Binding StrokeAxisOptions}" SelectedItem="{Binding StrokeAxisChoice}"
-                      ToolTip="The one axis that moves (usually L0). Position commands go here directly; functions set to Speed become strokes here: their intensity sets the speed, Depth sets the stroke length."/>
-            <TextBlock Style="{StaticResource Label}" Text="Toy name sent to game"/>
-            <TextBox Style="{StaticResource Field}" Width="100" Text="{Binding ToyNameText}" ToolTip="solace pro (default: stroker with position support) or lush (plain vibrator), nora, ... Some games choose commands by toy model."/>
+            <TextBlock Style="{StaticResource Label}" Text="Lovense toy"/>
+            <ComboBox Style="{StaticResource Choice}" Width="200" ItemsSource="{Binding Toys}" DisplayMemberPath="Display"
+                      SelectedValuePath="Key" SelectedValue="{Binding Toy}"
+                      ToolTip="The toy the game sees. Games pick their commands by toy, so pick one the game supports; only its functions are listed below. All functions: every function, reported as a Solace Pro."/>
+            <TextBlock Style="{StaticResource Label}" Text="Stroker axis"/>
+            <ComboBox Style="{StaticResource Choice}" Width="80" Margin="0 2 10 2" ItemsSource="{Binding StrokeAxisOptions}" SelectedItem="{Binding StrokeAxisChoice}"
+                      ToolTip="The one axis that moves (usually L0). Position goes here directly; Stroker Axis Speed / Depth become strokes here."/>
+            <Border Style="{StaticResource Info}">
+                <material:PackIcon Kind="InformationOutline" Width="18" Height="18" Opacity="0.8"/>
+                <Border.ToolTip>
+                    <TextBlock TextWrapping="Wrap" MaxWidth="420">
+                        <Bold>Where each Lovense function goes</Bold> (hover a function for what it does).
+                        <LineBreak/><LineBreak/>
+                        <Bold>Position</Bold>: stroker games send positions; they always move the Stroker Axis.
+                        <LineBreak/>
+                        <Bold>Stroker Axis Speed</Bold>: the intensity sets how fast the Stroker Axis strokes (the strongest function wins).
+                        <LineBreak/>
+                        <Bold>Stroker Axis Depth</Bold>: sets how long the strokes are.
+                        <LineBreak/>
+                        <Bold>An axis (V0, V1, R0, ...)</Bold>: that axis follows the intensity 0-100 %, e.g. Vibrate 1 → V0 and Vibrate 2 → V1 for an Edge.
+                        <LineBreak/>
+                        <Bold>Like Vibrate 1</Bold>: goes wherever Vibrate 1 goes.
+                        <LineBreak/><LineBreak/>
+                        The bar under each line shows what the game is sending right now.
+                    </TextBlock>
+                </Border.ToolTip>
+            </Border>
         </WrapPanel>
-
-        <TextBlock TextWrapping="Wrap" Margin="0 8 0 2" Opacity="0.8">
-            Where each Lovense command goes. Position commands (stroker games) always move the stroke axis directly. "Speed → (stroke axis)": the intensity sets how fast the stroke axis strokes (strongest one wins). "Depth → (stroke axis)": Depth sets how long the strokes are.
-            An axis name (V0, V1, ...): that axis follows the function's intensity 0-100 % directly, e.g. Vibrate motor 1 → V0 and motor 2 → V1 for a two-motor toy like the Edge.
-        </TextBlock>
+        <Border Height="8"/>
         <ItemsControl ItemsSource="{Binding PanelRows}">
             <ItemsControl.ItemsPanel>
                 <ItemsPanelTemplate>
@@ -71,16 +105,16 @@
             </ItemsControl.ItemsPanel>
             <ItemsControl.ItemTemplate>
                 <DataTemplate>
-                    <StackPanel Width="260" Margin="0 0 0 4" ToolTip="{Binding ToolTip}">
+                    <StackPanel Width="260" Margin="0 0 8 4" ToolTip="{Binding ToolTip}" Visibility="{Binding RowVisibility}">
                     <StackPanel Orientation="Horizontal">
-                        <TextBlock Style="{StaticResource Label}" Text="{Binding Label}" Width="115"/>
+                        <TextBlock Style="{StaticResource Label}" Text="{Binding Label}" Width="80"/>
                         <!-- fixed line (Position): plain text that follows the stroke axis, nothing to pick -->
-                        <TextBlock Text="{Binding FixedText}" Visibility="{Binding FixedVisibility}" Width="125" Margin="0 2 20 2"
+                        <TextBlock Text="{Binding FixedText}" Visibility="{Binding FixedVisibility}" Width="170" Margin="0 2 0 2"
                                    VerticalAlignment="Center" Opacity="0.8"/>
-                        <ComboBox Style="{StaticResource Choice}" Width="125" ItemsSource="{Binding Choices}" Visibility="{Binding ChoiceVisibility}"
+                        <ComboBox Style="{StaticResource Choice}" Width="170" Margin="0 2 0 2" ItemsSource="{Binding Choices}" Visibility="{Binding ChoiceVisibility}"
                                   SelectedValuePath="Value" SelectedValue="{Binding Target}">
                             <ComboBox.ItemTemplate>
-                                <!-- live binding, so "Speed → L0" follows a change of the stroke axis -->
+                                <!-- live binding, so "Stroker Axis Speed (L0)" follows a change of the stroker axis -->
                                 <DataTemplate>
                                     <TextBlock Text="{Binding Display}"/>
                                 </DataTemplate>
@@ -88,7 +122,7 @@
                         </ComboBox>
                     </StackPanel>
                     <!-- live bar: what the game sends on this function right now, in the MFP theme's primary color -->
-                    <Grid Height="3" Width="240" HorizontalAlignment="Left" Margin="0 1 0 0" SnapsToDevicePixels="True"
+                    <Grid Height="3" Width="250" HorizontalAlignment="Left" Margin="0 1 0 0" SnapsToDevicePixels="True"
                           ToolTip="Live: what the game is sending on this function right now">
                         <Rectangle Fill="{DynamicResource PrimaryHueMidBrush}" Opacity="0.2" RadiusX="1.5" RadiusY="1.5"/>
                         <Rectangle Fill="{DynamicResource PrimaryHueMidBrush}" RadiusX="1.5" RadiusY="1.5" RenderTransformOrigin="0,0.5">

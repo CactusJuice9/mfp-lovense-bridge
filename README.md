@@ -9,7 +9,7 @@ were Lovense Remote, and the plugin drives an MFP axis instead — so an OSR / S
  Game (Lovense integration)  --HTTP POST /command-->  LovenseOSR plugin (inside MFP)  -->  MFP  -->  OSR (T-code)
 ```
 
-![The LovenseOSR panel in MultiFunPlayer: Edge-style setup with vibration motor 1 on V0, motor 2 on V1, Thrusting stroking L0](docs/panel.png)
+![The LovenseOSR panel in MultiFunPlayer: toy dropdown, Stroker axis L0, every function routed, live bars showing what a game sends](docs/panel.png)
 
 Inspired by [LR_spoofer](https://github.com/mistletinn/LR_spoofer) (which forwards to Intiface).
 
@@ -51,42 +51,63 @@ by **CactusJuice** · [MIT license](LICENSE) · <https://github.com/CactusJuice9
 | `Position` (0–100, Solace Pro) | Moves the axis directly to that position (glides between streamed points). |
 | `PatternV2` (Setup / Play / InitPlay / Stop / SyncTime) | Plays the position timeline directly. |
 | `Stop` / `Function Stop` | Stops; the axis eases back to the rest position. |
-| `GetToys` / `GetToyName` | Reports one connected toy (name configurable, default `solace pro`, all functions incl. Position). |
+| `GetToys` / `GetToyName` | Reports one connected toy: the one picked under *Lovense toy*, with only its functions (default *All functions*: every function incl. Position, as a `solace pro`). |
 | Old Lovense Connect URLs (`/Vibrate?v=10`, `/Vibrate2?v=5`, `/GetToys`, …) | Also understood. |
 
 ## Routing: which function drives which axis
 
+**Lovense toy.** Pick the toy the game should see. Games choose their commands by toy, so this
+decides what the game sends, and the routing grid then lists only that toy's functions:
+
+| Toy | Functions |
+|---|---|
+| All functions (default) | everything, incl. Position (reported as a Solace Pro) |
+| Solace Pro | Thrusting, Depth, Position |
+| Solace | Thrusting, Depth |
+| Gravity | Vibrate, Thrusting |
+| Lush, Hush, Domi, Ambi | Vibrate |
+| Edge, Dolce, Gemini | Vibrate 1, Vibrate 2 |
+| Lapis | Vibrate 1–3 |
+| Nora, Ridge | Vibrate, Rotate |
+| Max | Vibrate, Pump |
+| Osci | Oscillate |
+| Flexer | Vibrate, Fingering |
+| Tenera | Suction |
+
+(The per-toy lists come from the toys' features; Lovense's public docs only give a few examples. If a
+game does not react to a toy, use *All functions*.)
+
 Lovense games send two kinds of motion, and the plugin keeps them apart:
 
-* **Movement** goes to the one **Stroke axis** (dropdown: `L0`, `L1`, … whatever you pick).
-  `Position` and `PatternV2` move it directly. Functions set to **Speed → L0** become strokes on it:
-  their intensity sets the speed, and `Depth` (set to **Depth → L0**) sets how long the strokes are.
-  Speed and depth therefore always end up on the same axis, and only one axis strokes at a time.
-  The labels follow the stroke axis: pick `L1` and they read *Speed → L1* / *Depth → L1*.
-  The first line of the routing grid, **Position → L0**, is fixed text (nothing to choose): it shows
-  where position commands go and follows the stroke axis too.
+* **Movement** goes to the one **Stroker axis** (dropdown: `L0`, `L1`, …). `Position` and
+  `PatternV2` move it directly (the fixed *Position: Stroker Axis (L0)* line). Functions set to
+  **Stroker Axis Speed (L0)** become strokes on it: their intensity sets the speed, and `Depth`
+  (set to **Stroker Axis Depth (L0)**) sets how long the strokes are. Only one axis strokes.
 * **Everything else** can go to any axis: pick an axis (`V0`, `V1`, `R0`, …) in a function's dropdown
   and that axis gets the function's intensity as 0–100 %. Several functions on one axis: the strongest wins.
 
+Hover the (i) next to *Stroker axis* for a summary, and hover a function for what it does.
+
 | Dropdown value | Meaning |
 |---|---|
-| Speed → (stroke axis) | Intensity = stroke speed on the stroke axis (default for every function) |
-| Depth → (stroke axis) | `Depth` only (its default): sets the stroke length; alone it also strokes |
-| Like motor 1 | Vibrate motor 2 / 3 only (their default): goes wherever motor 1 goes |
+| Stroker Axis Speed (L0) | Intensity = stroke speed on the stroker axis (default for every function) |
+| Stroker Axis Depth (L0) | `Depth` only (its default): sets the stroke length; alone it also strokes |
+| Like Vibrate 1 | Vibrate 2 / 3 only (their default): goes wherever Vibrate 1 goes |
 | Off | Ignored |
 | an axis name | That axis follows the intensity (0–20 → 0–100 %) |
 
-A plain `Vibrate` command drives every vibration motor; `Vibrate1` / `Vibrate2` / `Vibrate3` drive one
-motor each. Examples:
+Everything defaults to *Stroker Axis Speed* so that any game makes an OSR move, whichever functions
+it uses. A plain `Vibrate` command drives every motor; `Vibrate1` / `Vibrate2` / `Vibrate3` one each.
+Examples:
 
-* **Vibrator on V0, OSR strokes from the rest:** Vibrate / motor 1 → `V0` (motors 2 and 3 follow).
-* **Two-motor toy like the Edge:** Vibrate / motor 1 → `V0`, Vibrate motor 2 → `V1`. Report a
-  two-motor model to the game if it only sends `Vibrate1`/`Vibrate2` to such toys (toy name `edge`).
-* **Twist from Rotate:** Rotate → `R0` (the intensity becomes the twist position).
+* **Vibrator on V0, OSR strokes from the rest:** Vibrate → `V0`.
+* **Two-motor toy:** toy *Edge*, Vibrate 1 → `V0`, Vibrate 2 → `V1`.
+* **Rotate** (Nora, Ridge) is a *spin speed*, not an angle. On an OSR it works best as stroke speed
+  (the default); sent to `R0` it would only hold a twist angle proportional to the speed.
 
-The stroke axis is not offered again in the functions' dropdowns: sending a function to it *is*
-"Speed → that axis". If you make an axis the stroke axis while a function already points at it, that
-function switches to *Speed → axis*. The dropdowns list the axes of the device selected in MFP.
+The stroker axis is not offered again in the functions' dropdowns: sending a function to it *is*
+"Stroker Axis Speed". If you make an axis the stroker axis while a function already points at it,
+that function switches to *Stroker Axis Speed*. The dropdowns list the axes of the device selected in MFP.
 
 **Live bars.** Under every line of the routing grid a thin bar (in the MFP theme's primary colour)
 shows what the game is sending on that function right now: the intensity for each function, the
@@ -114,9 +135,9 @@ first second after a takeover is softer than the rest — that is MFP's safety b
 |---|---|---|
 | HTTP port / HTTPS port | *(empty)* = 20010 / 30010 | What you type into the game. Empty box = default (shown greyed out); a port you type is saved. HTTP `0` = off |
 | Allow games on other devices (LAN) | off | Listen on all interfaces (game on another PC / phone; use this PC's IP) |
-| Stroke axis | `L0` | The axis that strokes / follows positions (dropdown) |
-| Function routing | everything Speed → L0, Depth → L0 (stroke length) | See *Routing* above. A *Vibration axis* from older versions becomes "Vibrate / motor 1 → that axis" |
-| Toy name sent to game | `solace pro` | Some games pick commands by toy model. `solace pro` (Lovense's SDK: Thrusting + Position) lets position-capable games stream positions; use `lush` if a game only accepts vibrators |
+| Lovense toy | All functions | The toy reported to the game; only its functions are listed. A toy name typed in older versions picks that toy if it is in the list (the old default `solace pro` becomes *All functions*) |
+| Stroker axis | `L0` | The axis that strokes / follows positions (dropdown) |
+| Function routing | everything Stroker Axis Speed (L0), Depth → Stroker Axis Depth | See *Routing* above. A *Vibration axis* from older versions becomes "Vibrate 1 → that axis" |
 | Speed at lowest / full intensity | 0.5 / 2.5 strokes/s | |
 | Smoothing | 0.3 s | How fast speed follows intensity changes |
 | Range min / max | 0 / 100 % | Usable part of the axis (MFP's own limits still apply) |

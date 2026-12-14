@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.IO;
 using System.Net;
 using System.Net.Http;
@@ -39,7 +39,7 @@ internal static class Program
         Run("XAML: settings panel parses", XamlParses);
         Run("MFP's own plugin compiler accepts LovenseOSR.cs", MfpCompiler);
         Run("Panel: tells the user which IP and port to enter", ConnectInfoText);
-        Run("Settings: old 'lush' default upgrades to 'solace pro' once", SettingsUpgrade);
+        Run("Settings: toy name becomes the Toy dropdown (old default = All functions)", SettingsUpgrade);
         Run("Settings: v3 - default ports cleared, vibration axis becomes routes", SettingsUpgradeV3);
         Run("Panel: port box - empty = default, typed port kept, junk rejected", PortText);
         Run("Panel: live bar level - clamped, tiny changes skipped, zero always shown", BarLevel);
@@ -94,13 +94,19 @@ internal static class Program
     {
         var old = JObject.Parse("{\"ToyName\":\"lush\",\"HttpPort\":20010}");
         LovenseOSRPlugin.UpgradeSettings(old);
-        Check((string)old["ToyName"] == "solace pro" && (int)old["SettingsVersion"] == 3, "v1 lush -> solace pro: " + old);
+        Check((string)old["Toy"] == "all" && old["ToyName"] == null && (int)old["SettingsVersion"] == 4, "v1 lush -> old default -> All functions: " + old);
         var chosen = JObject.Parse("{\"ToyName\":\"lush\",\"SettingsVersion\":2}");
         LovenseOSRPlugin.UpgradeSettings(chosen);
-        Check((string)chosen["ToyName"] == "lush", "v2 lush is the user's choice and must stay");
-        var other = JObject.Parse("{\"ToyName\":\"nora\"}");
+        Check((string)chosen["Toy"] == "lush", "v2 lush is the user's choice: Lush toy");
+        var other = JObject.Parse("{\"ToyName\":\"Nora\",\"SettingsVersion\":3}");
         LovenseOSRPlugin.UpgradeSettings(other);
-        Check((string)other["ToyName"] == "nora", "custom name kept");
+        Check((string)other["Toy"] == "nora", "known toy name picks that toy");
+        var unknown = JObject.Parse("{\"ToyName\":\"whatever\",\"SettingsVersion\":3}");
+        LovenseOSRPlugin.UpgradeSettings(unknown);
+        Check((string)unknown["Toy"] == "all", "unknown name -> All functions");
+        var pro = JObject.Parse("{\"ToyName\":\"solace pro\",\"SettingsVersion\":3}");
+        LovenseOSRPlugin.UpgradeSettings(pro);
+        Check((string)pro["Toy"] == "all", "old default solace pro (which reported everything) -> All functions");
     }
 
     private sealed class FakeClock { public double Ms; }
@@ -130,6 +136,15 @@ internal static class Program
 
         var n = Cmd(e, "{\"command\":\"GetToyName\"}");
         Check((string)n["data"][0] == "solace pro", "GetToyName");
+
+        // A picked toy reports only its own functions.
+        string[] Short(string key) => LovenseToys.Find(key).ShortFunctions;
+        Check(Short("lush").SequenceEqual(["v"]), "lush: v");
+        Check(Short("edge").SequenceEqual(["v", "v1", "v2"]) && LovenseToys.Find("edge").FullFunctions.SequenceEqual(["Vibrate", "Vibrate1", "Vibrate2"]), "edge: " + string.Join(",", Short("edge")));
+        Check(Short("nora").SequenceEqual(["v", "r"]), "nora: v r");
+        Check(Short("solace pro").SequenceEqual(["t", "d", "pos"]), "solace pro: " + string.Join(",", Short("solace pro")));
+        Check(Short("all").SequenceEqual(["v", "r", "p", "t", "f", "s", "d", "o", "pos"]), "all: unchanged");
+        Check(LovenseToys.Find("nonsense").Key == "all" && LovenseToys.Find(" MAX ").Key == "max", "lookup");
     }
 
     private static void EngineFunction()
@@ -509,7 +524,14 @@ internal static class Program
         f.Fields["IdlePercent"] = "500"; Check(f.IdlePercent == 100 && f.Fields["IdlePercent"] == "100", "clamped and shown clamped");
         f.Fields["UpdateRate"] = ""; Check(f.UpdateRate == 50, "empty ignored");
         f.Fields["RangeMaxPercent"] = "79.6"; Check(f.RangeMaxPercent == 80, "int rounds");
-        f.ToyNameText = "  "; Check(f.ToyNameText == "solace pro", "empty toy name -> default");
+        Check(f.Toy == "all" && f.ToyName == "solace pro", "default toy: All functions, reported as solace pro");
+        f.Toy = "Edge"; Check(f.Toy == "edge" && f.ToyName == "edge" && f.Engine.ToyName == "edge" && f.Engine.ShortFunctions.Contains("v2"), "toy picked");
+        Check(f.RouteRows[LovenseChannels.Vibrate2].Shown && !f.RouteRows[LovenseChannels.Rotate].Shown && !f.PositionRow.Shown, "only the toy's functions are shown");
+        Check(f.RouteRows[LovenseChannels.Vibrate1].Label == "Vibrate 1", "two motors: Vibrate 1");
+        f.Toy = "lush"; Check(f.RouteRows[LovenseChannels.Vibrate1].Label == "Vibrate" && !f.RouteRows[LovenseChannels.Vibrate2].Shown, "one motor: Vibrate");
+        f.Toy = "solace pro"; Check(f.PositionRow.Shown && f.RouteRows[LovenseChannels.Depth].Shown && !f.RouteRows[LovenseChannels.Vibrate1].Shown, "stroker: Position, Thrusting, Depth");
+        f.Toy = null; Check(f.Toy == "solace pro", "null from the ComboBox ignored");
+        f.Toy = "all"; Check(f.PanelRows.All(r => r.Shown), "All functions: everything shown");
         f.HttpPortText = "abc"; Check(f.HttpPortText == "" && f.EffectiveHttpPort == 20010, "junk port ignored");
 
         var c = new LovenseOSRPlugin();
@@ -517,20 +539,20 @@ internal static class Program
         Check(c.RouteRows[LovenseChannels.Rotate].Options.Contains("R9") && c.RouteRows[LovenseChannels.Rotate].Target == "R9", "unknown saved axis stays selectable");
         Check(c.RouteRows[LovenseChannels.Pump].Target == "Stroke", "Stroke length only for Depth");
         Check(c.RouteRows[LovenseChannels.Vibrate2].Target == "Like motor 1" && !c.RouteRows[LovenseChannels.Vibrate1].Options.Contains("Like motor 1"), "motor 2 defaults to motor 1's route");
-        Check(c.StrokeAxisChoice == "Off" && c.RoutingInfo.Contains("No stroke axis"), "no stroke axis warning: " + c.RoutingInfo);
+        Check(c.StrokeAxisChoice == "Off" && c.RoutingInfo.Contains("No Stroker Axis"), "no stroke axis warning: " + c.RoutingInfo);
         c.AxisName = "R9";
         Check(c.RouteRows[LovenseChannels.Rotate].Target == "Stroke" && string.IsNullOrEmpty(c.RoutingInfo), "a function on the new stroke axis becomes Speed → R9: " + c.RoutingInfo);
 
         // Labels: "Stroke" shows as "Speed → <stroke axis>", and the stroke axis is not offered per function.
         var d = new LovenseOSRPlugin();
         string Shown(LovenseRouteRow r) => r.Choices.Single(o => o.Value == r.Target).Display;
-        Check(Shown(d.RouteRows[LovenseChannels.Thrusting]) == "Speed → L0", "speed label: " + Shown(d.RouteRows[LovenseChannels.Thrusting]));
-        Check(Shown(d.RouteRows[LovenseChannels.Depth]) == "Depth → L0", "depth label");
+        Check(Shown(d.RouteRows[LovenseChannels.Thrusting]) == "Stroker Axis Speed (L0)", "speed label: " + Shown(d.RouteRows[LovenseChannels.Thrusting]));
+        Check(Shown(d.RouteRows[LovenseChannels.Depth]) == "Stroker Axis Depth (L0)", "depth label");
         Check(!d.RouteRows[LovenseChannels.Rotate].Options.Contains("L0") && d.RouteRows[LovenseChannels.Rotate].Options.Contains("L1"), "stroke axis left out of the function lists");
-        Check(d.PanelRows[0].IsFixed && d.PanelRows[0].FixedText == "Position → L0" && d.PanelRows.Count == LovenseChannels.Count + 1, "fixed Position line first");
+        Check(d.PanelRows[0].IsFixed && d.PanelRows[0].FixedText == "Stroker Axis (L0)" && d.PanelRows.Count == LovenseChannels.Count + 1, "fixed Position line first");
         d.StrokeAxisChoice = "L1";
-        Check(Shown(d.RouteRows[LovenseChannels.Thrusting]) == "Speed → L1", "label follows the stroke axis");
-        Check(d.PositionRow.FixedText == "Position → L1", "Position line follows the stroke axis");
+        Check(Shown(d.RouteRows[LovenseChannels.Thrusting]) == "Stroker Axis Speed (L1)", "label follows the stroke axis");
+        Check(d.PositionRow.FixedText == "Stroker Axis (L1)", "Position line follows the stroke axis");
         Check(!d.Routes.ContainsKey("Position") && d.Routes.Count == LovenseChannels.Count, "Position line is not a saved route");
         Check(d.RouteRows[LovenseChannels.Rotate].Options.Contains("L0") && !d.RouteRows[LovenseChannels.Rotate].Options.Contains("L1"), "lists follow the stroke axis");
         d.StrokeAxisChoice = null;
@@ -544,7 +566,7 @@ internal static class Program
         d.StrokeAxisChoice = "V0";
         Check(d.RouteRows[LovenseChannels.Rotate].Target == "Stroke" && ReferenceEquals(strokeList, d.StrokeAxisOptions), "picking V0 as stroke axis turns Rotate → V0 into Speed → V0");
         d.StrokeAxisChoice = "Off";
-        Check(Shown(d.RouteRows[LovenseChannels.Thrusting]) == "Speed → (no stroke axis)", "no stroke axis label");
+        Check(Shown(d.RouteRows[LovenseChannels.Thrusting]) == "Stroker Axis Speed (off)", "no stroke axis label");
     }
 
     // ------------------------------------------------------------------ http
