@@ -1,6 +1,6 @@
 #:plugin
 #:name LovenseOSR
-#:version 1.6.0
+#:version 1.6.1
 #:author CactusJuice
 #:url https://github.com/CactusJuice9/mfp-lovense-bridge
 #:description Lets games with Lovense integration drive MFP axes (OSR / T-code) by pretending to be Lovense Remote's Game Mode API.
@@ -445,6 +445,74 @@ public class LovenseOSRPlugin : PluginBase
     }
 
     // ================================================================ buttons (Stylet actions)
+    /// <summary>
+    /// The plugin section has nothing to expand (all settings are behind the gear), so MFP's expand
+    /// arrow next to the header is hidden. MFP has no option for that, so the arrow is looked up in
+    /// MFP's window: the nearest button around our header that shows a chevron icon. If an MFP update
+    /// changes that and the arrow can't be found, it stays and the quick controls under it are shown.
+    /// </summary>
+    public void HeaderLoaded(object sender, System.Windows.RoutedEventArgs e)
+    {
+        if (sender is not System.Windows.DependencyObject header) return;
+        var arrows = FindExpandArrow(header);
+        if (arrows.Count > 0)
+        {
+            foreach (var arrow in arrows)
+            {
+                if (arrow.IsChecked == true) arrow.IsChecked = false; // section open: close it first (it is empty)
+                arrow.Visibility = System.Windows.Visibility.Collapsed;
+            }
+            ArrowHidden = true;
+        }
+        else
+        {
+            ArrowHidden = false;
+            if (!_arrowNoticeLogged) { _arrowNoticeLogged = true; AddLog("MFP's expand arrow could not be hidden; quick controls are under it instead."); }
+        }
+    }
+
+    private bool _arrowHidden;
+    private bool _arrowNoticeLogged;
+    public bool ArrowHidden
+    {
+        get => _arrowHidden;
+        private set { if (SetAndNotify(ref _arrowHidden, value)) NotifyOfPropertyChange(nameof(QuickControlsVisibility)); }
+    }
+    /// <summary>Fallback content under the arrow, only when the arrow could not be hidden.</summary>
+    public System.Windows.Visibility QuickControlsVisibility => _arrowHidden ? System.Windows.Visibility.Collapsed : System.Windows.Visibility.Visible;
+
+    /// <summary>MFP 1.34: the arrow is a small ToggleButton (36x36) in the section's header row, next to
+    /// (not inside) our header. Looked for from our header outwards, nearest first, so another section's
+    /// arrow is never picked.</summary>
+    private static List<System.Windows.Controls.Primitives.ToggleButton> FindExpandArrow(System.Windows.DependencyObject header)
+    {
+        static IEnumerable<System.Windows.DependencyObject> Descendants(System.Windows.DependencyObject root)
+        {
+            var count = System.Windows.Media.VisualTreeHelper.GetChildrenCount(root);
+            for (var i = 0; i < count; i++)
+            {
+                var child = System.Windows.Media.VisualTreeHelper.GetChild(root, i);
+                yield return child;
+                foreach (var d in Descendants(child)) yield return d;
+            }
+        }
+
+        var ours = new HashSet<System.Windows.DependencyObject>(Descendants(header)) { header };
+        var ancestors = new HashSet<System.Windows.DependencyObject>();
+        var level = header;
+        for (var up = 0; up < 6; up++)
+        {
+            level = System.Windows.Media.VisualTreeHelper.GetParent(level);
+            if (level == null) break;
+            ancestors.Add(level);
+            var found = Descendants(level).OfType<System.Windows.Controls.Primitives.ToggleButton>()
+                .Where(b => !ours.Contains(b) && !ancestors.Contains(b) && b.ActualWidth is > 0 and <= 48 && b.ActualHeight <= 48)
+                .ToList();
+            if (found.Count > 0) return found;
+        }
+        return [];
+    }
+
     private System.Windows.Window _settingsWindow;
 
     /// <summary>Opens the settings in their own window (the "SettingsContent" template of the panel's
