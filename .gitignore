@@ -1,0 +1,6 @@
+tests/bin/
+tests/obj/
+*.config.json
+
+# local work log (machine-specific notes)
+PROGRESS.md

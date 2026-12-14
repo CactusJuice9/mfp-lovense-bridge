@@ -1,0 +1,114 @@
+# LovenseOSR — play Lovense-integrated games with an OSR through MultiFunPlayer
+
+A [MultiFunPlayer](https://github.com/Yoooi0/MultiFunPlayer) (MFP) plugin that pretends to be the
+**Lovense Remote** app's local "Game Mode" API. Games with Lovense integration talk to it as if it
+were Lovense Remote, and the plugin drives an MFP axis instead — so an OSR / SR6 / any T-code device
+(or anything else MFP can output to) follows the game. No ESP32, no Lovense app, no Lovense toy.
+
+```
+ Game (Lovense integration)  --HTTP POST /command-->  LovenseOSR plugin (inside MFP)  -->  MFP  -->  OSR (T-code)
+```
+
+Inspired by [LR_spoofer](https://github.com/mistletinn/LR_spoofer) (which forwards to Intiface).
+
+by **CactusJuice** · [MIT license](LICENSE) · <https://github.com/CactusJuice9/mfp-lovense-bridge>
+
+## Status
+
+| | |
+|---|---|
+| MFP 1.34.4 (Patreon) | **Tested end-to-end**: game-style commands → plugin → MFP → T-code on MFP's UDP output (captured and checked) |
+| MFP 1.34.7 (Patreon) | **Tested live**: loads at startup, answers game commands over HTTP/HTTPS, drives L0 (short strokes at low intensity, full 0–100 % at max) and hands L0 back after Stop. Needs the .NET 11 Desktop Runtime |
+| Third Crisis | Uses Lovense's Unity SDK (`http(s)://<ip>:<port>/command`). Not yet tried with the real game |
+| SpunkStock: Music Festival | The installed Steam build contains **no Lovense code** (checked all its DLLs) — Lovense support may be in another build |
+| Real OSR hardware | Not tested yet (no device connected) |
+
+## Install
+
+1. Copy `plugin/LovenseOSR.cs` and `plugin/LovenseOSR.xaml` into `<MFP folder>\Plugins\`.
+2. Start MFP. The plugin compiles and starts by itself (Plugins section of MFP); it listens on
+   `127.0.0.1:20010` (HTTP) and `127.0.0.1:30010` (HTTPS).
+3. Connect your OSR in MFP as usual (Serial / UDP / WebSocket output).
+4. **Close the real Lovense Remote app** if it runs on this PC (it uses the same ports).
+5. In the game's Lovense settings enter IP **127.0.0.1** and port **20010**. The plugin's panel in MFP
+   (and its toolbar, and the log) shows exactly what to enter, based on the ports that really started;
+   with "Allow games on other devices" on it also lists this PC's LAN IP.
+   If the game only offers HTTPS, use **30010** (see *HTTPS* below).
+6. Optional: open <http://127.0.0.1:20010/status> in a browser to see what the plugin receives and
+   what MFP's axis is doing.
+
+## What the game's commands do
+
+| Lovense command | On the OSR |
+|---|---|
+| `Function` Vibrate / Rotate / Thrusting / Oscillate / Pump / Suction / Fingering / Depth / All | Stroking. Intensity 0–20 sets the **speed** (default 0.5 → 2.5 strokes/s) and, optionally, the **stroke length** (default 30 % → 100 % of the range). The strongest active function wins. `timeSec`, `loopRunningSec`/`loopPauseSec` and `stopPrevious` are honoured. |
+| `Function` `Stroke:min-max` | Narrows the stroke window (within your range). |
+| `Pattern` (rule + strength list) | Same as above, intensity follows the pattern steps. |
+| `Preset` (pulse, wave, fireworks, earthquake) | Built-in intensity patterns. |
+| `Position` (0–100, Solace Pro) | Moves the axis directly to that position (glides between streamed points). |
+| `PatternV2` (Setup / Play / InitPlay / Stop / SyncTime) | Plays the position timeline directly. |
+| `Stop` / `Function Stop` | Stops; the axis eases back to the rest position. |
+| `GetToys` / `GetToyName` | Reports one connected toy (name configurable, default `solace pro`, all functions incl. Position). |
+| Old Lovense Connect URLs (`/Vibrate?v=10`, `/GetToys`, …) | Also understood. |
+
+## Taking over the axis
+
+MFP only lets an external value move an axis when that axis has **no motion provider selected**
+and **no script playing**, and auto-home otherwise keeps pulling it back home. So while the game is
+sending commands the plugin temporarily turns off the axis's motion provider, bypasses its script
+and disables auto-home — and restores all three about a second after the game goes idle
+("Take over axis while game plays", on by default). The log shows every takeover / restore.
+
+When control switches, MFP blends into the new motion over a moment (its *sync* feature), so the
+first second after a takeover is softer than the rest — that is MFP's safety behaviour.
+
+## Settings (plugin panel in MFP, saved in `Plugins\LovenseOSR.config.json`)
+
+| Setting | Default | |
+|---|---|---|
+| HTTP port / HTTPS port | 20010 / 30010 | What you type into the game |
+| Allow games on other devices (LAN) | off | Listen on all interfaces (game on another PC / phone; use this PC's IP) |
+| Stroke axis | `L0` | MFP axis to drive |
+| Vibration axis | *(empty)* | Optional: also send the raw intensity to e.g. `V0` |
+| Toy name sent to game | `solace pro` | Some games pick commands by toy model. `solace pro` (Lovense's SDK: Thrusting + Position) lets position-capable games stream positions; use `lush` if a game only accepts vibrators |
+| Speed at lowest / full intensity | 0.5 / 2.5 strokes/s | |
+| Smoothing | 0.3 s | How fast speed follows intensity changes |
+| Range min / max | 0 / 100 % | Usable part of the axis (MFP's own limits still apply) |
+| Stroke length grows with intensity, from | on, 30 % | |
+| Rest position | 50 % | Where the axis goes when the game stops |
+| Invert | off | |
+| Take over axis while game plays | on | See above |
+| Safety stop after | 0 (off) | Stop if the game goes silent for this many seconds |
+| Update rate | 50 Hz | |
+
+Buttons: **Test** (half intensity for 5 s, no game needed), **Stop**, **Clear log**.
+
+## HTTPS
+
+Some games only talk HTTPS to Lovense Remote (`https://127-0-0-1.lovense.club:30010`). The plugin
+serves HTTPS with a self-signed certificate; a game that accepts any certificate works, a game that
+checks it will fail the handshake (the log says so). Prefer the HTTP port whenever the game allows it.
+
+## Troubleshooting
+
+* **Nothing moves** — open `http://127.0.0.1:20010/status`: `mode` should change when the game
+  sends something, and `mfpAxisValues.L0.Value` should move. If the log says nothing, the game is
+  not reaching the plugin (IP/port, HTTPS, firewall with LAN mode).
+* **"port in use"** — Lovense Remote (or another copy of the plugin) is running. Close it or change
+  the ports in the plugin and the game.
+* **Plugin does not appear / compile error** — MFP shows the compiler error in its Plugins section.
+  The plugin needs an MFP version with `#:` plugin directives (1.34.x). MFP 1.34.7 silently skips a
+  plugin file whose header has no `#:plugin` line (nothing in the log, empty Plugins list).
+
+## Development
+
+* `plugin/` — the plugin (single C# file + XAML view, compiled by MFP at runtime).
+* `tests/` — console self-tests: `cd tests && dotnet run`. They compile the plugin against the
+  installed MFP DLLs with MFP's global usings, run MFP's own internal plugin compiler on it, parse
+  the XAML, and test the command engine, the stroke generator and the HTTP/HTTPS server with
+  simulated game requests (24 tests).
+  MFP 1.34.7 is built on .NET 11; until a .NET 11 *SDK* is installed (the runtime alone is not
+  enough) the tests build against the 1.34.4 DLLs (`-p:MfpVersion=1.34.7 -p:TestTfm=net11.0-windows` once it is).
+* MFP plugin API notes (1.34.x): `Axis::Value::Set(axis, value, duration, DeviceAxisUpdateType)` —
+  the enum is internal, so the plugin builds that call by reflection; values sent as `PolledUpdate`
+  never reach fixed-rate (serial/UDP) outputs, so the plugin always uses `FixedUpdate`.

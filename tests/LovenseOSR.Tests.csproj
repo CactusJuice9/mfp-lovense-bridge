@@ -1,0 +1,44 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Compiles plugin/LovenseOSR.cs exactly as MFP would (same global usings, against the MFP
+    assemblies of the installed copy) and runs self-tests on the engine, the motion generator
+    and the HTTP/HTTPS server with simulated game requests.
+
+      dotnet run (inside this folder)
+
+    MFP 1.34.7 is built for .NET 11. Until a .NET 11 SDK is installed, the tests build against
+    the 1.34.4 DLLs (.NET 10); the plugin API used here is identical in both versions.
+    With a .NET 11 SDK:  dotnet run -p:MfpVersion=1.34.7 -p:TestTfm=net11.0-windows
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TestTfm Condition="'$(TestTfm)' == ''">net10.0-windows</TestTfm>
+    <TargetFramework>$(TestTfm)</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <NoWarn>CS1591;CA1416</NoWarn>
+    <!-- the plugin uses "#:reference" directives, which MFP understands -->
+    <Features>FileBasedProgram</Features>
+    <MfpVersion Condition="'$(MfpVersion)' == ''">1.34.4</MfpVersion>
+    <MfpDir Condition="'$(MfpDir)' == ''">$(USERPROFILE)\Program Files (Admin)\MultiFunPlayer-$(MfpVersion)-patreon</MfpDir>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="..\plugin\LovenseOSR.cs" Link="LovenseOSR.cs" />
+    <None Include="..\plugin\LovenseOSR.cs" Link="LovenseOSR.cs.copy" CopyToOutputDirectory="PreserveNewest" TargetPath="LovenseOSR.cs" />
+    <None Include="..\plugin\LovenseOSR.xaml" Link="LovenseOSR.xaml" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Reference Include="MultiFunPlayer"><HintPath>$(MfpDir)\MultiFunPlayer.dll</HintPath></Reference>
+    <Reference Include="Stylet"><HintPath>$(MfpDir)\Stylet.dll</HintPath></Reference>
+    <Reference Include="Newtonsoft.Json"><HintPath>$(MfpDir)\Newtonsoft.Json.dll</HintPath></Reference>
+    <Reference Include="NLog"><HintPath>$(MfpDir)\NLog.dll</HintPath></Reference>
+    <Reference Include="MaterialDesignThemes.Wpf"><HintPath>$(MfpDir)\MaterialDesignThemes.Wpf.dll</HintPath></Reference>
+    <Reference Include="MaterialDesignColors"><HintPath>$(MfpDir)\MaterialDesignColors.dll</HintPath></Reference>
+  </ItemGroup>
+
+</Project>

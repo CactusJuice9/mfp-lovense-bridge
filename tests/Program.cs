@@ -1,0 +1,496 @@
+using System.Diagnostics;
+using System.IO;
+using System.Net;
+using System.Net.Http;
+using System.Net.Sockets;
+using System.Text;
+
+// Self-tests for the LovenseOSR plugin's logic. Exit code 0 = all passed.
+internal static class Program
+{
+    private static int _passed, _failed;
+
+    private static int Main()
+    {
+        Run("Engine: GetToys format", EngineGetToys);
+        Run("Engine: Function levels, timeSec, stopPrevious", EngineFunction);
+        Run("Engine: Function loopRunningSec/loopPauseSec", EngineLoops);
+        Run("Engine: All + named functions", EngineAll);
+        Run("Engine: Stroke range + Thrusting", EngineStroke);
+        Run("Engine: Pattern", EnginePattern);
+        Run("Engine: Preset", EnginePreset);
+        Run("Engine: Position stream", EnginePosition);
+        Run("Engine: PatternV2 setup/play/stop", EnginePatternV2);
+        Run("Engine: Stop + unknown command", EngineStopUnknown);
+        Run("Engine: legacy Lovense Connect URLs", EngineLegacy);
+        Run("Motion: speed follows intensity, stays in range", MotionSpeed);
+        Run("Motion: idle return + vibrate axis", MotionIdle);
+        Run("Motion: invert + user range", MotionInvert);
+        Run("Motion: position mode passes positions through", MotionPosition);
+        Run("HTTP: game-like requests over keep-alive", HttpRequests).Wait();
+        Run("HTTP: chunked body, CORS preflight, legacy GET", HttpOddRequests).Wait();
+        Run("HTTPS: self-signed TLS works for a lenient client", HttpsRequests).Wait();
+        Run("HTTP: port in use is reported", PortInUse);
+        Run("XAML: settings panel parses", XamlParses);
+        Run("MFP's own plugin compiler accepts LovenseOSR.cs", MfpCompiler);
+        Run("Panel: tells the user which IP and port to enter", ConnectInfoText);
+        Run("Settings: old 'lush' default upgrades to 'solace pro' once", SettingsUpgrade);
+        Run("Header: starts with the #:plugin line MFP 1.34.7 requires", PluginHeader);
+
+        Console.WriteLine();
+        Console.WriteLine($"{_passed} passed, {_failed} failed");
+        return _failed == 0 ? 0 : 1;
+    }
+
+    // ------------------------------------------------------------------ harness
+    private static void Run(string name, Action test)
+    {
+        try { test(); _passed++; Console.WriteLine($"PASS  {name}"); }
+        catch (Exception e) { _failed++; Console.WriteLine($"FAIL  {name}\n      {e.Message}"); }
+    }
+
+    private static async Task Run(string name, Func<Task> test)
+    {
+        try { await test(); _passed++; Console.WriteLine($"PASS  {name}"); }
+        catch (Exception e) { _failed++; Console.WriteLine($"FAIL  {name}\n      {e.GetType().Name}: {e.Message}"); }
+    }
+
+    private static void Check(bool ok, string what) { if (!ok) throw new Exception(what); }
+    private static void Near(double a, double b, string what, double eps = 1e-6) => Check(Math.Abs(a - b) <= eps, $"{what}: expected {b}, got {a}");
+
+    // MFP 1.34.7 silently ignores a .cs file in Plugins\ unless its header has a `#:plugin` line
+    // (followed by optional #:name/#:version/#:author/#:description/#:url and #:reference lines).
+    private static void PluginHeader()
+    {
+        var file = Path.Combine(AppContext.BaseDirectory, "LovenseOSR.cs");
+        var header = File.ReadLines(file).TakeWhile(l => l.TrimStart().StartsWith("#:")).Select(l => l.Trim()).ToList();
+        Check(header.Contains("#:plugin"), "no '#:plugin' line in the header - MFP 1.34.7 would not load the plugin");
+        Check(header.Any(l => l.StartsWith("#:reference ")), "#:reference lines must be part of the header");
+    }
+
+    private static void ConnectInfoText()
+    {
+        var (info, shortInfo) = LovenseOSRPlugin.FormatConnectInfo(20010, 30010, new List<string>());
+        Check(info.Contains("IP 127.0.0.1") && info.Contains("Port 20010") && info.Contains("port 30010"), "local: " + info);
+        Check(shortInfo == "Game: 127.0.0.1 : 20010", "short: " + shortInfo);
+        (info, _) = LovenseOSRPlugin.FormatConnectInfo(0, 30010, new List<string>());
+        Check(info.Contains("Port 30010") && info.Contains("HTTPS"), "https only: " + info);
+        (info, _) = LovenseOSRPlugin.FormatConnectInfo(20010, 0, new List<string> { "192.168.1.20" });
+        Check(info.Contains("IP 192.168.1.20   Port 20010") && !info.Contains("30010"), "lan: " + info);
+        (info, shortInfo) = LovenseOSRPlugin.FormatConnectInfo(0, 0, new List<string>());
+        Check(info.StartsWith("Not listening") && shortInfo == "Game: not listening", "none: " + info);
+    }
+
+    private static void SettingsUpgrade()
+    {
+        var old = JObject.Parse("{\"ToyName\":\"lush\",\"HttpPort\":20010}");
+        LovenseOSRPlugin.UpgradeSettings(old);
+        Check((string)old["ToyName"] == "solace pro" && (int)old["SettingsVersion"] == 2, "v1 lush -> solace pro: " + old);
+        var chosen = JObject.Parse("{\"ToyName\":\"lush\",\"SettingsVersion\":2}");
+        LovenseOSRPlugin.UpgradeSettings(chosen);
+        Check((string)chosen["ToyName"] == "lush", "v2 lush is the user's choice and must stay");
+        var other = JObject.Parse("{\"ToyName\":\"nora\"}");
+        LovenseOSRPlugin.UpgradeSettings(other);
+        Check((string)other["ToyName"] == "nora", "custom name kept");
+    }
+
+    private sealed class FakeClock { public double Ms; }
+
+    private static (LovenseEngine, FakeClock, List<string>) NewEngine()
+    {
+        var clock = new FakeClock();
+        var log = new List<string>();
+        var e = new LovenseEngine { Clock = () => clock.Ms, Logger = log.Add };
+        return (e, clock, log);
+    }
+
+    private static JObject Cmd(LovenseEngine e, string json) => e.HandleCommand(JObject.Parse(json), "test");
+
+    // ------------------------------------------------------------------ engine
+    private static void EngineGetToys()
+    {
+        var (e, _, _) = NewEngine();
+        var r = Cmd(e, "{\"command\":\"GetToys\"}");
+        Check((int)r["code"] == 200 && (string)r["type"] == "OK", "code/type");
+        Check(r["data"]["toys"].Type == JTokenType.String, "toys must be a JSON *string*");
+        var toys = JObject.Parse((string)r["data"]["toys"]);
+        var toy = (JObject)toys.Properties().First().Value;
+        Check((string)toy["status"] == "1", "status 1");
+        Check((string)toy["name"] == "solace pro", "name");
+        Check(toy["shortFunctionNames"].Count() == 9 && toy["shortFunctionNames"].Any(t => (string)t == "pos"), "functions (all 8 + pos)");
+
+        var n = Cmd(e, "{\"command\":\"GetToyName\"}");
+        Check((string)n["data"][0] == "solace pro", "GetToyName");
+    }
+
+    private static void EngineFunction()
+    {
+        var (e, c, _) = NewEngine();
+        var r = Cmd(e, "{\"command\":\"Function\",\"action\":\"Vibrate:10\",\"timeSec\":2,\"apiVer\":1}");
+        Check((int)r["code"] == 200, "ok");
+        var f = e.Evaluate(c.Ms);
+        Check(f.Mode == LovenseEngine.Mode.Levels, "mode Levels");
+        Near(f.Level, 0.5, "level");
+
+        // stopPrevious=0 keeps vibrate, adds rotate 20 -> max = 1
+        Cmd(e, "{\"command\":\"Function\",\"action\":\"Rotate:20\",\"timeSec\":0,\"stopPrevious\":0,\"apiVer\":1}");
+        Near(e.Evaluate(c.Ms).Level, 1, "max of functions");
+
+        // default stopPrevious=1 replaces everything
+        Cmd(e, "{\"command\":\"Function\",\"action\":\"Vibrate:4\",\"timeSec\":2,\"apiVer\":1}");
+        Near(e.Evaluate(c.Ms).Level, 0.2, "replaced");
+
+        c.Ms += 2100;
+        var f2 = e.Evaluate(c.Ms);
+        Check(f2.Mode == LovenseEngine.Mode.Idle, "expired after timeSec -> Idle, got " + f2.Mode);
+
+        // values as strings, and numbers like "12.5"
+        Cmd(e, "{\"command\":\"Function\",\"action\":\"Vibrate:12.5\",\"timeSec\":\"0\",\"apiVer\":\"1\"}");
+        Near(e.Evaluate(c.Ms).Level, 0.625, "string numbers");
+    }
+
+    private static void EngineLoops()
+    {
+        var (e, c, _) = NewEngine();
+        Cmd(e, "{\"command\":\"Function\",\"action\":\"Vibrate:20\",\"timeSec\":10,\"loopRunningSec\":2,\"loopPauseSec\":1,\"apiVer\":1}");
+        c.Ms = 1000; Near(e.Evaluate(c.Ms).Level, 1, "running");
+        c.Ms = 2500; Near(e.Evaluate(c.Ms).Level, 0, "paused");
+        c.Ms = 3100; Near(e.Evaluate(c.Ms).Level, 1, "running again");
+        c.Ms = 10001; Check(e.Evaluate(c.Ms).Mode == LovenseEngine.Mode.Idle, "done");
+    }
+
+    private static void EngineAll()
+    {
+        var (e, c, _) = NewEngine();
+        Cmd(e, "{\"command\":\"Function\",\"action\":\"Vibrate:4,All:10\",\"timeSec\":0,\"apiVer\":1}");
+        Near(e.Evaluate(c.Ms).Level, 0.5, "All 10 dominates (max)");
+        Cmd(e, "{\"command\":\"Function\",\"action\":\"All:2,Vibrate:16\",\"timeSec\":0,\"apiVer\":1}");
+        Near(e.Evaluate(c.Ms).Level, 0.8, "named Vibrate kept even when All comes first");
+    }
+
+    private static void EngineStroke()
+    {
+        var (e, c, _) = NewEngine();
+        Cmd(e, "{\"command\":\"Function\",\"action\":\"Stroke:20-80,Thrusting:10\",\"timeSec\":0,\"apiVer\":1}");
+        var f = e.Evaluate(c.Ms);
+        Near(f.StrokeLo, 0.2, "lo"); Near(f.StrokeHi, 0.8, "hi"); Near(f.Level, 0.5, "thrust level");
+        Cmd(e, "{\"command\":\"Function\",\"action\":\"Stroke:40-50,Thrusting:10\",\"timeSec\":0,\"apiVer\":1}");
+        Near(e.Evaluate(c.Ms).StrokeLo, 0.2, "range < 20 ignored");
+    }
+
+    private static void EnginePattern()
+    {
+        var (e, c, _) = NewEngine();
+        Cmd(e, "{\"command\":\"Pattern\",\"rule\":\"V:1;F:v,r;S:1000#\",\"strength\":\"20;10;0\",\"timeSec\":0,\"apiVer\":2}");
+        c.Ms = 100; Near(e.Evaluate(c.Ms).Level, 1, "step 0");
+        c.Ms = 1100; Near(e.Evaluate(c.Ms).Level, 0.5, "step 1");
+        c.Ms = 2100; Near(e.Evaluate(c.Ms).Level, 0, "step 2");
+        c.Ms = 3100; Near(e.Evaluate(c.Ms).Level, 1, "loops");
+
+        Cmd(e, "{\"command\":\"Pattern\",\"rule\":\"V:1;F:;S:500#\",\"strength\":\"8\",\"timeSec\":1,\"apiVer\":2}");
+        Near(e.Evaluate(c.Ms).Level, 0.4, "empty F = all");
+        c.Ms += 1001; Check(e.Evaluate(c.Ms).Mode == LovenseEngine.Mode.Idle, "pattern timeSec");
+    }
+
+    private static void EnginePreset()
+    {
+        var (e, c, _) = NewEngine();
+        Cmd(e, "{\"command\":\"Preset\",\"name\":\"pulse\",\"timeSec\":0,\"apiVer\":1}");
+        c.Ms = 100; Near(e.Evaluate(c.Ms).Level, 1, "pulse on");
+        c.Ms = 600; Near(e.Evaluate(c.Ms).Level, 0, "pulse off");
+    }
+
+    private static void EnginePosition()
+    {
+        var (e, c, _) = NewEngine();
+        Cmd(e, "{\"command\":\"Position\",\"value\":\"38\",\"apiVer\":1}");
+        var f = e.Evaluate(c.Ms);
+        Check(f.Mode == LovenseEngine.Mode.Position && f.NewPosition, "new position");
+        Near(f.Position, 0.38, "pos");
+        Near(f.PositionDurationSec, 0.3, "first move 300 ms");
+        Check(!e.Evaluate(c.Ms).NewPosition, "consumed");
+
+        c.Ms += 100;
+        Cmd(e, "{\"command\":\"Position\",\"value\":90,\"apiVer\":1}");
+        f = e.Evaluate(c.Ms);
+        Near(f.PositionDurationSec, 0.1, "stream glides over the 100 ms gap");
+    }
+
+    private static void EnginePatternV2()
+    {
+        var (e, c, _) = NewEngine();
+        Cmd(e, "{\"command\":\"PatternV2\",\"type\":\"Setup\",\"actions\":[{\"ts\":0,\"pos\":0},{\"ts\":1000,\"pos\":100},{\"ts\":500,\"pos\":3},{\"ts\":2000,\"pos\":0}],\"apiVer\":1}");
+        Check(e.Evaluate(c.Ms).Mode == LovenseEngine.Mode.Idle, "setup alone does not play");
+        Cmd(e, "{\"command\":\"PatternV2\",\"type\":\"Play\",\"startTime\":0,\"offsetTime\":0,\"apiVer\":1}");
+        c.Ms += 500; Near(e.Evaluate(c.Ms).Position, 0.5, "interpolated (out-of-order point dropped)");
+        c.Ms += 500; Near(e.Evaluate(c.Ms).Position, 1, "peak");
+        c.Ms += 1001; Check(e.Evaluate(c.Ms).Mode == LovenseEngine.Mode.Idle, "ends after last point");
+
+        Cmd(e, "{\"command\":\"PatternV2\",\"type\":\"InitPlay\",\"actions\":[{\"ts\":0,\"pos\":0},{\"ts\":1000,\"pos\":100}],\"startTime\":500,\"apiVer\":1}");
+        Near(e.Evaluate(c.Ms).Position, 0.5, "InitPlay with startTime");
+        Cmd(e, "{\"command\":\"PatternV2\",\"type\":\"Stop\",\"apiVer\":1}");
+        Check(e.Evaluate(c.Ms).Mode == LovenseEngine.Mode.Idle, "stop");
+        var r = Cmd(e, "{\"command\":\"PatternV2\",\"type\":\"SyncTime\",\"apiVer\":1}");
+        Check((int)r["code"] == 200, "synctime ok");
+    }
+
+    private static void EngineStopUnknown()
+    {
+        var (e, c, _) = NewEngine();
+        Cmd(e, "{\"command\":\"Function\",\"action\":\"Vibrate:20\",\"timeSec\":0,\"apiVer\":1}");
+        Cmd(e, "{\"command\":\"Function\",\"action\":\"Stop\",\"timeSec\":0,\"apiVer\":1}");
+        Check(e.Evaluate(c.Ms).Mode == LovenseEngine.Mode.Idle, "Function Stop");
+        Cmd(e, "{\"command\":\"Function\",\"action\":\"Vibrate:20\",\"timeSec\":0,\"apiVer\":1}");
+        Cmd(e, "{\"command\":\"Stop\"}");
+        Check(e.Evaluate(c.Ms).Mode == LovenseEngine.Mode.Idle, "Stop command");
+        var r = Cmd(e, "{\"command\":\"Bogus\"}");
+        Check((int)r["code"] == 400, "unknown -> 400");
+    }
+
+    private static void EngineLegacy()
+    {
+        var (e, c, _) = NewEngine();
+        var q = new Dictionary<string, string> { ["v"] = "10", ["t"] = "abc" };
+        e.HandleLegacy("Vibrate", q, "test");
+        Near(e.Evaluate(c.Ms).Level, 0.5, "legacy vibrate");
+        var toys = e.HandleLegacy("GetToys", new Dictionary<string, string>(), "test");
+        Check(toys["data"].Type == JTokenType.Object, "legacy toys is an object");
+    }
+
+    // ------------------------------------------------------------------ motion
+    private static List<(double t, double v)> Simulate(LovenseMotion m, Func<double, LovenseEngine.Frame> frames, double seconds, double rate = 50)
+    {
+        var dt = 1 / rate;
+        var outs = new List<(double, double)>();
+        for (var t = 0.0; t < seconds; t += dt)
+            foreach (var o in m.Tick(frames(t), dt, dt))
+                if (o.Axis == m.StrokeAxis) outs.Add((t, o.Value));
+        return outs;
+    }
+
+    private static int CountTopCrossings(List<(double t, double v)> s, double threshold)
+    {
+        var n = 0;
+        for (var i = 1; i < s.Count; i++)
+            if (s[i - 1].v < threshold && s[i].v >= threshold) n++;
+        return n;
+    }
+
+    private static LovenseEngine.Frame Levels(double level) => new() { Mode = LovenseEngine.Mode.Levels, Level = level, StrokeLo = 0, StrokeHi = 1 };
+
+    private static void MotionSpeed()
+    {
+        var m = new LovenseMotion { MinSpeedHz = 0.5, MaxSpeedHz = 2.5, LevelSmoothingSec = 0, ScaleStroke = false };
+        var full = Simulate(m, _ => Levels(1), 10);
+        var cycles = CountTopCrossings(full, 0.9);
+        Check(cycles is >= 24 and <= 26, $"full intensity: expected ~25 strokes in 10 s, got {cycles}");
+        Check(full.All(x => x.v is >= 0 and <= 1), "in range");
+        Check(full.Max(x => x.v) > 0.99 && full.Min(x => x.v) < 0.01, "full stroke");
+
+        var m2 = new LovenseMotion { MinSpeedHz = 0.5, MaxSpeedHz = 2.5, LevelSmoothingSec = 0, ScaleStroke = true, MinStroke = 0.3 };
+        var low = Simulate(m2, _ => Levels(0.05), 10);
+        var amp = low.Max(x => x.v) - low.Min(x => x.v);
+        Check(amp is > 0.3 and < 0.4, $"low intensity: short stroke expected, got {amp:0.00}");
+        var lowCycles = CountTopCrossings(low, 0.5 + 0.1);
+        Check(lowCycles is >= 5 and <= 7, $"low intensity: ~6 strokes in 10 s expected, got {lowCycles}");
+
+        // no jumps between ticks at full speed: max step = 2*pi*f*A*dt = 2*pi*2.5*0.5/50 ~ 0.157
+        var maxStep = full.Zip(full.Skip(1), (a, b) => Math.Abs(b.v - a.v)).Max();
+        Check(maxStep < 0.17, $"smooth steps, max {maxStep:0.000}");
+    }
+
+    private static void MotionIdle()
+    {
+        var m = new LovenseMotion { VibrateAxis = "V0", LevelSmoothingSec = 0.2, Idle = 0.5 };
+        var dt = 0.02;
+        var outs = new List<LovenseMotion.Output>();
+        for (var t = 0.0; t < 2; t += dt) outs.AddRange(m.Tick(Levels(1), dt, dt));
+        Check(outs.Any(o => o.Axis == "V0" && o.Value > 0.9), "vibrate axis follows level");
+        outs.Clear();
+        for (var t = 0.0; t < 2; t += dt) outs.AddRange(m.Tick(Levels(0), dt, dt));
+        Check(m.IsIdle, "idle after level drops to 0");
+        var last = outs.Last(o => o.Axis == "L0");
+        Near(last.Value, 0.5, "returns to idle position");
+        Check(last.DurationSec >= 0.5, "returns slowly");
+        Check(outs.Last(o => o.Axis == "V0").Value == 0, "vibrate axis back to 0");
+        outs.Clear();
+        for (var t = 0.0; t < 1; t += dt) outs.AddRange(m.Tick(Levels(0), dt, dt));
+        Check(outs.Count == 0, "nothing sent while idle (MFP keeps control)");
+    }
+
+    private static void MotionInvert()
+    {
+        var m = new LovenseMotion { RangeMin = 0.2, RangeMax = 0.6, Invert = true, LevelSmoothingSec = 0, ScaleStroke = false };
+        var s = Simulate(m, _ => Levels(1), 3);
+        Check(s.Min(x => x.v) >= 0.2 - 1e-9 && s.Max(x => x.v) <= 0.6 + 1e-9, $"stays in 20..60% ({s.Min(x => x.v):0.00}..{s.Max(x => x.v):0.00})");
+
+        var p = new LovenseMotion { Invert = true };
+        var o = p.Tick(new LovenseEngine.Frame { Mode = LovenseEngine.Mode.Position, Position = 0.9, NewPosition = true, PositionDurationSec = 0.1, StrokeHi = 1 }, 0.02, 0.02);
+        Near(o.Single().Value, 0.1, "inverted position");
+    }
+
+    private static void MotionPosition()
+    {
+        var m = new LovenseMotion();
+        var o = m.Tick(new LovenseEngine.Frame { Mode = LovenseEngine.Mode.Position, Position = 0.25, NewPosition = true, PositionDurationSec = 0.1, StrokeHi = 1 }, 0.02, 0.02);
+        Near(o.Single().Value, 0.25, "value"); Near(o.Single().DurationSec, 0.1, "duration");
+        o = m.Tick(new LovenseEngine.Frame { Mode = LovenseEngine.Mode.Position, Position = 0.25, NewPosition = false, StrokeHi = 1 }, 0.02, 0.02);
+        Check(o.Count == 0, "no repeat sends between commands");
+    }
+
+    // ------------------------------------------------------------------ http
+    private static int FreePort()
+    {
+        var l = new TcpListener(IPAddress.Loopback, 0);
+        l.Start();
+        var port = ((IPEndPoint)l.LocalEndpoint).Port;
+        l.Stop();
+        return port;
+    }
+
+    private static (LovenseHttpServer, LovenseEngine, int) StartServer(bool tls)
+    {
+        var engine = new LovenseEngine();
+        var port = FreePort();
+        var server = new LovenseHttpServer(tls ? "HTTPS" : "HTTP", r => LovenseRouter.Route(engine, r), Console.WriteLine);
+        var cert = tls ? LovenseHttpServer.CreateSelfSignedCertificate() : null;
+        Check(server.Start(IPAddress.Loopback, port, cert), "server start: " + server.Error);
+        return (server, engine, port);
+    }
+
+    private static async Task<JObject> Post(HttpClient http, string url, string json)
+    {
+        var resp = await http.PostAsync(url, new StringContent(json, Encoding.UTF8, "application/json"));
+        Check(resp.StatusCode == HttpStatusCode.OK, "HTTP " + (int)resp.StatusCode);
+        return JObject.Parse(await resp.Content.ReadAsStringAsync());
+    }
+
+    private static async Task HttpRequests()
+    {
+        var (server, engine, port) = StartServer(false);
+        using var _ = server;
+        using var http = new HttpClient();
+        var url = $"http://127.0.0.1:{port}/command";
+
+        var toys = await Post(http, url, "{\"command\":\"GetToys\"}");
+        Check((int)toys["code"] == 200 && toys["data"]["toys"].Type == JTokenType.String, "GetToys over HTTP");
+
+        var sw = Stopwatch.StartNew();
+        for (var i = 0; i < 50; i++)
+            await Post(http, url, $"{{\"command\":\"Function\",\"action\":\"Vibrate:{i % 21}\",\"timeSec\":0,\"apiVer\":1}}");
+        var avg = sw.Elapsed.TotalMilliseconds / 50;
+        Check(avg < 20, $"latency per request {avg:0.0} ms");
+        Console.WriteLine($"      (average request round-trip {avg:0.00} ms)");
+
+        Near(engine.Evaluate(engine.Clock()).Level, 49 % 21 / 20.0, "last level applied");
+
+        var status = await http.GetStringAsync($"http://127.0.0.1:{port}/");
+        Check(status.Contains("LovenseOSR"), "status page");
+    }
+
+    private static async Task HttpOddRequests()
+    {
+        var (server, engine, port) = StartServer(false);
+        using var _ = server;
+
+        // Raw socket: chunked body
+        using (var tcp = new TcpClient())
+        {
+            await tcp.ConnectAsync(IPAddress.Loopback, port);
+            var s = tcp.GetStream();
+            var body = "{\"command\":\"Function\",\"action\":\"Vibrate:20\",\"timeSec\":0,\"apiVer\":1}";
+            var half = body.Length / 2;
+            var req = "POST /command HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n" +
+                      $"{half:x}\r\n{body[..half]}\r\n{body.Length - half:x}\r\n{body[half..]}\r\n0\r\n\r\n";
+            await s.WriteAsync(Encoding.ASCII.GetBytes(req));
+            var resp = await new StreamReader(s).ReadToEndAsync();
+            Check(resp.StartsWith("HTTP/1.1 200") && resp.Contains("\"code\":200"), "chunked: " + resp);
+            Near(engine.Evaluate(engine.Clock()).Level, 1, "chunked level");
+        }
+
+        using var http = new HttpClient();
+        var pre = await http.SendAsync(new HttpRequestMessage(HttpMethod.Options, $"http://127.0.0.1:{port}/command"));
+        Check(pre.StatusCode == HttpStatusCode.NoContent && pre.Headers.Contains("Access-Control-Allow-Origin"), "CORS preflight");
+
+        var legacy = JObject.Parse(await http.GetStringAsync($"http://127.0.0.1:{port}/Vibrate?v=4&t=abc"));
+        Check((int)legacy["code"] == 200, "legacy ok");
+        Near(engine.Evaluate(engine.Clock()).Level, 0.2, "legacy level");
+
+        var bad = await Post(http, $"http://127.0.0.1:{port}/command", "not json");
+        Check((int)bad["code"] == 404, "bad json -> error code in body");
+    }
+
+    private static async Task HttpsRequests()
+    {
+        var (server, _, port) = StartServer(true);
+        using var _s = server;
+        using var handler = new HttpClientHandler { ServerCertificateCustomValidationCallback = (_, _, _, _) => true };
+        using var http = new HttpClient(handler);
+        var toys = await Post(http, $"https://127.0.0.1:{port}/command", "{\"command\":\"GetToys\"}");
+        Check((int)toys["code"] == 200, "GetToys over HTTPS");
+    }
+
+    private static void XamlParses()
+    {
+        // Loads the view the way MFP does (XamlReader on an STA thread). MFP's app-level
+        // MaterialDesign resources are not available here, so only real parse errors count.
+        Exception error = null;
+        object view = null;
+        var t = new Thread(() =>
+        {
+            try
+            {
+                _ = typeof(Stylet.Screen).Assembly; _ = typeof(MaterialDesignThemes.Wpf.PackIcon).Assembly; // loaded in MFP
+                var path = Path.Combine(AppContext.BaseDirectory, "LovenseOSR.xaml");
+                using var f = File.OpenRead(path);
+                view = System.Windows.Markup.XamlReader.Load(f);
+            }
+            catch (Exception e) { error = e; }
+        });
+        t.SetApartmentState(ApartmentState.STA);
+        t.Start();
+        t.Join();
+        if (error != null) throw new Exception(error.GetType().Name + ": " + error.Message + (error.InnerException != null ? " / " + error.InnerException.Message : ""));
+        Check(view is MultiFunPlayer.Plugin.PluginViewBase, "root is PluginViewBase, got " + view?.GetType().Name);
+    }
+
+    private static void MfpCompiler()
+    {
+        // Runs MultiFunPlayer's internal PluginCompiler (same Roslyn setup, directives and global
+        // usings as inside MFP). Without MFP's IoC container the instance build-up step fails;
+        // anything that fails *before* that (syntax, references, directives) is a real problem.
+        _ = typeof(Stylet.Screen).Assembly;
+        var mfp = typeof(MultiFunPlayer.Plugin.PluginBase).Assembly;
+        var compiler = mfp.GetType("MultiFunPlayer.Plugin.PluginCompiler", true);
+        var compile = compiler.GetMethod("Compile", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic,
+                                         [typeof(FileInfo)]) ?? throw new Exception("PluginCompiler.Compile(FileInfo) not found");
+
+        object result = null;
+        Exception error = null;
+        var t = new Thread(() =>
+        {
+            try { result = compile.Invoke(null, [new FileInfo(Path.Combine(AppContext.BaseDirectory, "LovenseOSR.cs"))]); }
+            catch (Exception e) { error = e.InnerException ?? e; }
+        });
+        t.SetApartmentState(ApartmentState.STA);
+        t.Start();
+        t.Join();
+        if (error != null) throw new Exception("compiler threw: " + error);
+
+        var ex = (Exception)result.GetType().GetProperty("Exception").GetValue(result);
+        if (ex == null) return;
+        var text = ex.ToString();
+        if (text.Contains("compile due to errors") || text.Contains("Unable to find") || text.Contains("Constructors") || text.Contains("more than one"))
+            throw new Exception(ex.Message);
+        Console.WriteLine("      (compiled OK; build-up outside MFP failed as expected: " + ex.GetType().Name + ": " + (ex.InnerException?.Message ?? ex.Message).Split('\n')[0] + ")");
+    }
+
+    private static void PortInUse()
+    {
+        var (server, _, port) = StartServer(false);
+        using var _s = server;
+        var second = new LovenseHttpServer("HTTP", r => null, _ => { });
+        Check(!second.Start(IPAddress.Loopback, port, null), "second bind must fail");
+        Check(second.Error.Contains("in use"), "error text: " + second.Error);
+    }
+}
