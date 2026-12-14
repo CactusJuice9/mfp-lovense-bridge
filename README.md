@@ -9,7 +9,13 @@ were Lovense Remote, and the plugin drives an MFP axis instead — so an OSR / S
  Game (Lovense integration)  --HTTP POST /command-->  LovenseOSR plugin (inside MFP)  -->  MFP  -->  OSR (T-code)
 ```
 
-![The LovenseOSR panel in MultiFunPlayer: toy dropdown, Stroker axis L0, every function routed, live bars showing what a game sends](docs/panel.png)
+In MFP the plugin only takes a few lines (what to enter in the game, and a **Settings** button):
+
+![The LovenseOSR section in MultiFunPlayer: connect info and a Settings button](docs/mfp-panel.png)
+
+**Settings** opens everything else in its own window (MFP's theme), so MFP's window doesn't grow:
+
+![The LovenseOSR settings window: toy dropdown, Stroker axis L0, every function routed, live bars showing what a game sends](docs/panel.png)
 
 Inspired by [LR_spoofer](https://github.com/mistletinn/LR_spoofer) (which forwards to Intiface).
 
@@ -30,7 +36,7 @@ by **CactusJuice** · [MIT license](LICENSE) · <https://github.com/CactusJuice9
 1. Copy `plugin/LovenseOSR.cs` and `plugin/LovenseOSR.xaml` into `<MFP folder>\Plugins\`.
 2. Start MFP. The plugin compiles and starts by itself (Plugins section of MFP); it listens on
    `127.0.0.1:20010` (HTTP) and `127.0.0.1:30010` (HTTPS). To use other ports, type them into the
-   port boxes in the plugin panel (an empty box shows the default greyed out and uses it).
+   port boxes in the plugin's Settings window (an empty box shows the default greyed out and uses it).
 3. Connect your OSR in MFP as usual (Serial / UDP / WebSocket output).
 4. **Close the real Lovense Remote app** if it runs on this PC (it uses the same ports).
 5. In the game's Lovense settings enter IP **127.0.0.1** and port **20010**. The plugin's panel in MFP
@@ -132,7 +138,7 @@ and disables auto-home — and restores all three about a second after the game 
 When control switches, MFP blends into the new motion over a moment (its *sync* feature), so the
 first second after a takeover is softer than the rest — that is MFP's safety behaviour.
 
-## Settings (plugin panel in MFP, saved in `Plugins\LovenseOSR.config.json`)
+## Settings (Settings window, saved in `Plugins\LovenseOSR.config.json`)
 
 | Setting | Default | |
 |---|---|---|

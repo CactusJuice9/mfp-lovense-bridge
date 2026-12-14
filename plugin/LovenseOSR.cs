@@ -1,6 +1,6 @@
 #:plugin
 #:name LovenseOSR
-#:version 1.4.1
+#:version 1.5.0
 #:author CactusJuice
 #:url https://github.com/CactusJuice9/mfp-lovense-bridge
 #:description Lets games with Lovense integration drive MFP axes (OSR / T-code) by pretending to be Lovense Remote's Game Mode API.
@@ -435,12 +435,53 @@ public class LovenseOSRPlugin : PluginBase
 
     protected override void OnDispose()
     {
+        try { Execute.OnUIThread(() => _settingsWindow?.Close()); } catch { }
         try { ReleaseControl(); } catch { }
         StopServers();
         _cert?.Dispose();
     }
 
     // ================================================================ buttons (Stylet actions)
+    private System.Windows.Window _settingsWindow;
+
+    /// <summary>Opens the settings in their own window (the "SettingsContent" template of the panel's
+    /// XAML, bound to this plugin), so the MFP panel itself stays small. A second click brings it forward.</summary>
+    public void OpenSettings()
+    {
+        if (_settingsWindow != null) { _settingsWindow.Activate(); return; }
+        if (View is not System.Windows.FrameworkElement view || view.TryFindResource("SettingsContent") is not System.Windows.DataTemplate template)
+        {
+            AddLog("Settings window: panel template not found.");
+            return;
+        }
+
+        var owner = System.Windows.Window.GetWindow(view);
+        var w = new System.Windows.Window
+        {
+            Title = "LovenseOSR settings",
+            Width = 690,
+            SizeToContent = System.Windows.SizeToContent.Height,
+            MaxHeight = System.Windows.SystemParameters.WorkArea.Height - 40,
+            Owner = owner,
+            WindowStartupLocation = owner != null ? System.Windows.WindowStartupLocation.CenterOwner : System.Windows.WindowStartupLocation.CenterScreen,
+            Content = this,
+            ContentTemplate = template,
+            DataContext = this,
+            ShowInTaskbar = false,
+        };
+        // The panel's styles, MFP's theme colours and font, and Stylet actions (buttons) for this window.
+        foreach (var key in view.Resources.Keys) w.Resources[key] = view.Resources[key];
+        w.SetResourceReference(System.Windows.Controls.Control.BackgroundProperty, "MaterialDesignPaper");
+        w.SetResourceReference(System.Windows.Controls.Control.ForegroundProperty, "MaterialDesignBody");
+        w.FontFamily = System.Windows.Documents.TextElement.GetFontFamily(view);
+        w.FontSize = System.Windows.Documents.TextElement.GetFontSize(view);
+        Stylet.Xaml.View.SetActionTarget(w, this);
+        w.SourceInitialized += (_, _) => LovenseDarkTitleBar.Apply(w);
+        w.Closed += (_, _) => _settingsWindow = null;
+        _settingsWindow = w;
+        w.Show();
+    }
+
     public void StopMotion() { Engine.StopAll(); AddLog("Stopped from the plugin panel."); }
 
     public void TestStroke()
@@ -1568,6 +1609,29 @@ public static class LovenseChannels
         c[Rotate] = Get('r'); c[Thrusting] = Get('t'); c[Oscillate] = Get('o'); c[Pump] = Get('p');
         c[Suction] = Get('s'); c[Fingering] = Get('f'); c[Depth] = Get('d');
         return c;
+    }
+}
+
+// =================================================================================================
+//  Dark title bar for the settings window when MFP uses a dark theme (Windows 10 20H1+ / 11).
+// =================================================================================================
+public static class LovenseDarkTitleBar
+{
+    [System.Runtime.InteropServices.DllImport("dwmapi.dll")]
+    private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
+
+    public static void Apply(System.Windows.Window window)
+    {
+        try
+        {
+            if (window.Background is not System.Windows.Media.SolidColorBrush b) return;
+            var c = b.Color;
+            if (0.299 * c.R + 0.587 * c.G + 0.114 * c.B > 128) return; // light theme: keep the normal title bar
+            var hwnd = new System.Windows.Interop.WindowInteropHelper(window).Handle;
+            var on = 1;
+            DwmSetWindowAttribute(hwnd, 20, ref on, sizeof(int)); // DWMWA_USE_IMMERSIVE_DARK_MODE
+        }
+        catch { }
     }
 }
 

@@ -27,6 +27,134 @@
             <Setter Property="ToolTipService.InitialShowDelay" Value="100"/>
             <Setter Property="ToolTipService.ShowDuration" Value="60000"/>
         </Style>
+        <!-- Everything else lives in its own window (Settings button), so the MFP panel stays small.
+             The plugin opens it with this template and the plugin as its data. -->
+        <DataTemplate x:Key="SettingsContent">
+            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <StackPanel Margin="16 12 16 16">
+            <TextBlock Text="{Binding ConnectInfo}" TextWrapping="Wrap" FontWeight="Bold" FontSize="14" Margin="0 0 0 12"/>
+                    <WrapPanel>
+                        <TextBlock Style="{StaticResource Label}" Text="HTTP port"/>
+                        <TextBox Style="{StaticResource Field}" Text="{Binding HttpPortText}" material:HintAssist.Hint="{Binding DefaultHttpPortHint}"/>
+                        <CheckBox IsChecked="{Binding HttpsEnabled}" Content="HTTPS port" VerticalAlignment="Center" Margin="0 0 10 0"/>
+                        <TextBox Style="{StaticResource Field}" Text="{Binding HttpsPortText}" material:HintAssist.Hint="{Binding DefaultHttpsPortHint}"/>
+                        <CheckBox IsChecked="{Binding ListenOnLan}" Content="Allow games on other devices (LAN)" VerticalAlignment="Center"/>
+                    </WrapPanel>
+
+                    <Separator Margin="0 10"/>
+
+                    <WrapPanel>
+                        <TextBlock Style="{StaticResource Label}" Text="Lovense toy"/>
+                        <ComboBox Style="{StaticResource Choice}" Width="200" ItemsSource="{Binding Toys}" DisplayMemberPath="Display"
+                                  SelectedValuePath="Key" SelectedValue="{Binding Toy}"/>
+                        <TextBlock Style="{StaticResource Label}" Text="Stroker axis"/>
+                        <ComboBox Style="{StaticResource Choice}" Width="80" Margin="0 2 10 2" ItemsSource="{Binding StrokeAxisOptions}" SelectedItem="{Binding StrokeAxisChoice}"/>
+                        <Border Style="{StaticResource Info}">
+                            <material:PackIcon Kind="InformationOutline" Width="18" Height="18" Opacity="0.8"/>
+                            <Border.ToolTip>
+                                <TextBlock TextWrapping="Wrap" MaxWidth="420">
+                                    <Bold>Lovense toy</Bold>: the toy the game sees. Games pick their commands by toy; only its functions are listed. If a game ignores a toy, use All functions.
+                                    <LineBreak/><LineBreak/>
+                                    <Bold>Where each Lovense function goes</Bold>
+                                    <LineBreak/>
+                                    <Bold>Position</Bold>: stroker games send positions; they go to the Stroker Axis unless you pick another axis.
+                                    <LineBreak/>
+                                    <Bold>Stroker Axis Speed</Bold>: the intensity sets how fast the Stroker Axis strokes (the strongest function wins).
+                                    <LineBreak/>
+                                    <Bold>Stroker Axis Depth</Bold>: sets how long the strokes are.
+                                    <LineBreak/>
+                                    <Bold>An axis (V0, V1, R0, ...)</Bold>: that axis follows the intensity 0-100 %, e.g. Vibrate 1 → V0 and Vibrate 2 → V1 for an Edge.
+                                    <LineBreak/>
+                                    <Bold>Like Vibrate 1</Bold>: goes wherever Vibrate 1 goes.
+                                    <LineBreak/><LineBreak/>
+                                    The bar under each line shows what the game is sending right now. Pump and Depth go 0-3, everything else 0-20. Rotate (Nora, Ridge) is a spin speed, not an angle.
+                                </TextBlock>
+                            </Border.ToolTip>
+                        </Border>
+                    </WrapPanel>
+                    <Border Height="8"/>
+                    <ItemsControl ItemsSource="{Binding PanelRows}">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <WrapPanel/>
+                            </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <StackPanel Width="260" Margin="0 0 8 4" Visibility="{Binding RowVisibility}">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Style="{StaticResource Label}" Text="{Binding Label}" Width="80"/>
+                                    <ComboBox Style="{StaticResource Choice}" Width="170" Margin="0 2 0 2" ItemsSource="{Binding Choices}"
+                                              SelectedValuePath="Value" SelectedValue="{Binding Target}">
+                                        <ComboBox.ItemTemplate>
+                                            <!-- live binding, so "Stroker Axis Speed (L0)" follows a change of the stroker axis -->
+                                            <DataTemplate>
+                                                <TextBlock Text="{Binding Display}"/>
+                                            </DataTemplate>
+                                        </ComboBox.ItemTemplate>
+                                    </ComboBox>
+                                </StackPanel>
+                                <!-- live bar: what the game sends on this function right now, in the MFP theme's primary color -->
+                                <Grid Height="3" Width="250" HorizontalAlignment="Left" Margin="0 1 0 0" SnapsToDevicePixels="True">
+                                    <Rectangle Fill="{DynamicResource PrimaryHueMidBrush}" Opacity="0.2" RadiusX="1.5" RadiusY="1.5"/>
+                                    <Rectangle Fill="{DynamicResource PrimaryHueMidBrush}" RadiusX="1.5" RadiusY="1.5" RenderTransformOrigin="0,0.5">
+                                        <Rectangle.RenderTransform>
+                                            <ScaleTransform ScaleX="{Binding Level}"/>
+                                        </Rectangle.RenderTransform>
+                                    </Rectangle>
+                                </Grid>
+                                </StackPanel>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                    <TextBlock Text="{Binding RoutingInfo}" TextWrapping="Wrap" Foreground="OrangeRed" Margin="0 2 0 0"/>
+
+                    <Separator Margin="0 10"/>
+
+                    <WrapPanel>
+                        <TextBlock Style="{StaticResource Label}" Text="Speed at lowest intensity (strokes/s)"/>
+                        <TextBox Style="{StaticResource Field}" Text="{Binding Fields[MinSpeedHz]}"/>
+                        <TextBlock Style="{StaticResource Label}" Text="at full intensity"/>
+                        <TextBox Style="{StaticResource Field}" Text="{Binding Fields[MaxSpeedHz]}"/>
+                    </WrapPanel>
+
+                    <WrapPanel>
+                        <TextBlock Style="{StaticResource Label}" Text="Smoothing (s)"/>
+                        <TextBox Style="{StaticResource Field}" Text="{Binding Fields[LevelSmoothingSec]}"/>
+                        <TextBlock Style="{StaticResource Label}" Text="Range min %"/>
+                        <TextBox Style="{StaticResource Field}" Text="{Binding Fields[RangeMinPercent]}"/>
+                        <TextBlock Style="{StaticResource Label}" Text="max %"/>
+                        <TextBox Style="{StaticResource Field}" Text="{Binding Fields[RangeMaxPercent]}"/>
+                    </WrapPanel>
+
+                    <WrapPanel>
+                        <CheckBox IsChecked="{Binding ScaleStroke}" Content="Stroke length grows with intensity, from" VerticalAlignment="Center" Margin="0 0 10 0"/>
+                        <TextBox Style="{StaticResource Field}" Text="{Binding Fields[MinStrokePercent]}"/>
+                    </WrapPanel>
+
+                    <WrapPanel>
+                        <TextBlock Style="{StaticResource Label}" Text="Rest position %"/>
+                        <TextBox Style="{StaticResource Field}" Text="{Binding Fields[IdlePercent]}"/>
+                        <CheckBox IsChecked="{Binding Invert}" Content="Invert" VerticalAlignment="Center" Margin="0 0 20 0"/>
+                        <CheckBox IsChecked="{Binding TakeControl}" Content="Take over axis while game plays" VerticalAlignment="Center" Margin="0 0 20 0"/>
+                        <TextBlock Style="{StaticResource Label}" Text="Safety stop after (s, 0 = off)"/>
+                        <TextBox Style="{StaticResource Field}" Text="{Binding Fields[SafetyTimeoutSec]}"/>
+                        <TextBlock Style="{StaticResource Label}" Text="Update rate (Hz)"/>
+                        <TextBox Style="{StaticResource Field}" Text="{Binding Fields[UpdateRate]}"/>
+                    </WrapPanel>
+
+                    <StackPanel Orientation="Horizontal" Margin="0 10">
+                        <Button Content="Test (half speed, 5 s)" Command="{s:Action TestStroke}" Margin="0 0 10 0"/>
+                        <Button Content="Stop" Command="{s:Action StopMotion}" Margin="0 0 10 0"/>
+                        <Button Content="Clear log" Command="{s:Action ClearLog}"/>
+                    </StackPanel>
+
+                    <TextBox Text="{Binding LogText, Mode=OneWay}" IsReadOnly="True" Height="180" FontFamily="Consolas"
+                             VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto" TextWrapping="NoWrap"
+                             AcceptsReturn="True"/>
+            </StackPanel>
+            </ScrollViewer>
+        </DataTemplate>
     </plugin:PluginViewBase.Resources>
 
     <plugin:PluginViewBase.ToolBarContent>
@@ -55,122 +183,7 @@
                 </Border.ToolTip>
             </Border>
         </StackPanel>
-
-        <WrapPanel>
-            <TextBlock Style="{StaticResource Label}" Text="HTTP port"/>
-            <TextBox Style="{StaticResource Field}" Text="{Binding HttpPortText}" material:HintAssist.Hint="{Binding DefaultHttpPortHint}"/>
-            <CheckBox IsChecked="{Binding HttpsEnabled}" Content="HTTPS port" VerticalAlignment="Center" Margin="0 0 10 0"/>
-            <TextBox Style="{StaticResource Field}" Text="{Binding HttpsPortText}" material:HintAssist.Hint="{Binding DefaultHttpsPortHint}"/>
-            <CheckBox IsChecked="{Binding ListenOnLan}" Content="Allow games on other devices (LAN)" VerticalAlignment="Center"/>
-        </WrapPanel>
-
-        <Separator Margin="0 10"/>
-
-        <WrapPanel>
-            <TextBlock Style="{StaticResource Label}" Text="Lovense toy"/>
-            <ComboBox Style="{StaticResource Choice}" Width="200" ItemsSource="{Binding Toys}" DisplayMemberPath="Display"
-                      SelectedValuePath="Key" SelectedValue="{Binding Toy}"/>
-            <TextBlock Style="{StaticResource Label}" Text="Stroker axis"/>
-            <ComboBox Style="{StaticResource Choice}" Width="80" Margin="0 2 10 2" ItemsSource="{Binding StrokeAxisOptions}" SelectedItem="{Binding StrokeAxisChoice}"/>
-            <Border Style="{StaticResource Info}">
-                <material:PackIcon Kind="InformationOutline" Width="18" Height="18" Opacity="0.8"/>
-                <Border.ToolTip>
-                    <TextBlock TextWrapping="Wrap" MaxWidth="420">
-                        <Bold>Lovense toy</Bold>: the toy the game sees. Games pick their commands by toy; only its functions are listed. If a game ignores a toy, use All functions.
-                        <LineBreak/><LineBreak/>
-                        <Bold>Where each Lovense function goes</Bold>
-                        <LineBreak/>
-                        <Bold>Position</Bold>: stroker games send positions; they go to the Stroker Axis unless you pick another axis.
-                        <LineBreak/>
-                        <Bold>Stroker Axis Speed</Bold>: the intensity sets how fast the Stroker Axis strokes (the strongest function wins).
-                        <LineBreak/>
-                        <Bold>Stroker Axis Depth</Bold>: sets how long the strokes are.
-                        <LineBreak/>
-                        <Bold>An axis (V0, V1, R0, ...)</Bold>: that axis follows the intensity 0-100 %, e.g. Vibrate 1 → V0 and Vibrate 2 → V1 for an Edge.
-                        <LineBreak/>
-                        <Bold>Like Vibrate 1</Bold>: goes wherever Vibrate 1 goes.
-                        <LineBreak/><LineBreak/>
-                        The bar under each line shows what the game is sending right now. Pump and Depth go 0-3, everything else 0-20. Rotate (Nora, Ridge) is a spin speed, not an angle.
-                    </TextBlock>
-                </Border.ToolTip>
-            </Border>
-        </WrapPanel>
-        <Border Height="8"/>
-        <ItemsControl ItemsSource="{Binding PanelRows}">
-            <ItemsControl.ItemsPanel>
-                <ItemsPanelTemplate>
-                    <WrapPanel/>
-                </ItemsPanelTemplate>
-            </ItemsControl.ItemsPanel>
-            <ItemsControl.ItemTemplate>
-                <DataTemplate>
-                    <StackPanel Width="260" Margin="0 0 8 4" Visibility="{Binding RowVisibility}">
-                    <StackPanel Orientation="Horizontal">
-                        <TextBlock Style="{StaticResource Label}" Text="{Binding Label}" Width="80"/>
-                        <ComboBox Style="{StaticResource Choice}" Width="170" Margin="0 2 0 2" ItemsSource="{Binding Choices}"
-                                  SelectedValuePath="Value" SelectedValue="{Binding Target}">
-                            <ComboBox.ItemTemplate>
-                                <!-- live binding, so "Stroker Axis Speed (L0)" follows a change of the stroker axis -->
-                                <DataTemplate>
-                                    <TextBlock Text="{Binding Display}"/>
-                                </DataTemplate>
-                            </ComboBox.ItemTemplate>
-                        </ComboBox>
-                    </StackPanel>
-                    <!-- live bar: what the game sends on this function right now, in the MFP theme's primary color -->
-                    <Grid Height="3" Width="250" HorizontalAlignment="Left" Margin="0 1 0 0" SnapsToDevicePixels="True">
-                        <Rectangle Fill="{DynamicResource PrimaryHueMidBrush}" Opacity="0.2" RadiusX="1.5" RadiusY="1.5"/>
-                        <Rectangle Fill="{DynamicResource PrimaryHueMidBrush}" RadiusX="1.5" RadiusY="1.5" RenderTransformOrigin="0,0.5">
-                            <Rectangle.RenderTransform>
-                                <ScaleTransform ScaleX="{Binding Level}"/>
-                            </Rectangle.RenderTransform>
-                        </Rectangle>
-                    </Grid>
-                    </StackPanel>
-                </DataTemplate>
-            </ItemsControl.ItemTemplate>
-        </ItemsControl>
-        <TextBlock Text="{Binding RoutingInfo}" TextWrapping="Wrap" Foreground="OrangeRed" Margin="0 2 0 0"/>
-
-        <Separator Margin="0 10"/>
-
-        <WrapPanel>
-            <TextBlock Style="{StaticResource Label}" Text="Speed at lowest intensity (strokes/s)"/>
-            <TextBox Style="{StaticResource Field}" Text="{Binding Fields[MinSpeedHz]}"/>
-            <TextBlock Style="{StaticResource Label}" Text="at full intensity"/>
-            <TextBox Style="{StaticResource Field}" Text="{Binding Fields[MaxSpeedHz]}"/>
-            <TextBlock Style="{StaticResource Label}" Text="Smoothing (s)"/>
-            <TextBox Style="{StaticResource Field}" Text="{Binding Fields[LevelSmoothingSec]}"/>
-        </WrapPanel>
-
-        <WrapPanel>
-            <TextBlock Style="{StaticResource Label}" Text="Range min %"/>
-            <TextBox Style="{StaticResource Field}" Text="{Binding Fields[RangeMinPercent]}"/>
-            <TextBlock Style="{StaticResource Label}" Text="max %"/>
-            <TextBox Style="{StaticResource Field}" Text="{Binding Fields[RangeMaxPercent]}"/>
-            <CheckBox IsChecked="{Binding ScaleStroke}" Content="Stroke length grows with intensity, from" VerticalAlignment="Center" Margin="0 0 10 0"/>
-            <TextBox Style="{StaticResource Field}" Text="{Binding Fields[MinStrokePercent]}"/>
-        </WrapPanel>
-
-        <WrapPanel>
-            <TextBlock Style="{StaticResource Label}" Text="Rest position %"/>
-            <TextBox Style="{StaticResource Field}" Text="{Binding Fields[IdlePercent]}"/>
-            <CheckBox IsChecked="{Binding Invert}" Content="Invert" VerticalAlignment="Center" Margin="0 0 20 0"/>
-            <CheckBox IsChecked="{Binding TakeControl}" Content="Take over axis while game plays" VerticalAlignment="Center" Margin="0 0 20 0"/>
-            <TextBlock Style="{StaticResource Label}" Text="Safety stop after (s, 0 = off)"/>
-            <TextBox Style="{StaticResource Field}" Text="{Binding Fields[SafetyTimeoutSec]}"/>
-            <TextBlock Style="{StaticResource Label}" Text="Update rate (Hz)"/>
-            <TextBox Style="{StaticResource Field}" Text="{Binding Fields[UpdateRate]}"/>
-        </WrapPanel>
-
-        <StackPanel Orientation="Horizontal" Margin="0 10">
-            <Button Content="Test (half speed, 5 s)" Command="{s:Action TestStroke}" Margin="0 0 10 0"/>
-            <Button Content="Stop" Command="{s:Action StopMotion}" Margin="0 0 10 0"/>
-            <Button Content="Clear log" Command="{s:Action ClearLog}"/>
-        </StackPanel>
-
-        <TextBox Text="{Binding LogText, Mode=OneWay}" IsReadOnly="True" Height="180" FontFamily="Consolas"
-                 VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto" TextWrapping="NoWrap"
-                 AcceptsReturn="True"/>
+        <Button Content="Settings" Command="{s:Action OpenSettings}" HorizontalAlignment="Left"
+                Style="{DynamicResource MaterialDesignOutlinedButton}"/>
     </StackPanel>
 </plugin:PluginViewBase>
