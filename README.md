@@ -88,6 +88,12 @@ The stroke axis is not offered again in the functions' dropdowns: sending a func
 "Speed → that axis". If you make an axis the stroke axis while a function already points at it, that
 function switches to *Speed → axis*. The dropdowns list the axes of the device selected in MFP.
 
+**Live bars.** Under every line of the routing grid a thin bar (in the MFP theme's primary colour)
+shows what the game is sending on that function right now: the intensity for each function, the
+position for *Position*. Leave the game running and watch which bars move to see which functions
+it uses, then route those. Note that Lovense scales `Pump` and `Depth` 0–3 (the others 0–20), so
+`Pump:3` is a full bar.
+
 Number boxes accept `0.5` or `0,5`. An empty or unreadable entry is dropped, and a value outside the
 allowed range is clamped; either way the box shows the value actually in use once you leave it.
 
@@ -146,7 +152,7 @@ checks it will fail the handshake (the log says so). Prefer the HTTP port whenev
 * `tests/` — console self-tests: `cd tests && dotnet run`. They compile the plugin against the
   installed MFP DLLs with MFP's global usings, run MFP's own internal plugin compiler on it, parse
   the XAML, and test the command engine, the stroke generator and the HTTP/HTTPS server with
-  simulated game requests, plus routing, settings migration and save/load (32 tests).
+  simulated game requests, plus routing, settings migration and save/load (33 tests).
   MFP 1.34.7 is built on .NET 11; until a .NET 11 *SDK* is installed (the runtime alone is not
   enough) the tests build against the 1.34.4 DLLs (`-p:MfpVersion=1.34.7 -p:TestTfm=net11.0-windows` once it is).
 * MFP plugin API notes (1.34.x): `Axis::Value::Set(axis, value, duration, DeviceAxisUpdateType)` —

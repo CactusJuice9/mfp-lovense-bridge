@@ -42,6 +42,7 @@ internal static class Program
         Run("Settings: old 'lush' default upgrades to 'solace pro' once", SettingsUpgrade);
         Run("Settings: v3 - default ports cleared, vibration axis becomes routes", SettingsUpgradeV3);
         Run("Panel: port box - empty = default, typed port kept, junk rejected", PortText);
+        Run("Panel: live bar level - clamped, tiny changes skipped, zero always shown", BarLevel);
         Run("Settings: routes, stroke axis and ports survive save + load", SettingsRoundTrip);
         Run("Header: starts with the #:plugin line MFP 1.34.7 requires", PluginHeader);
 
@@ -470,6 +471,18 @@ internal static class Program
         Check(LovenseOSRPlugin.TryParsePort(" 20011 ", out p) && p == 20011, "typed port");
         Check(LovenseOSRPlugin.TryParsePort("0", out p) && p == 0, "0 = off");
         Check(!LovenseOSRPlugin.TryParsePort("abc", out _) && !LovenseOSRPlugin.TryParsePort("70000", out _) && !LovenseOSRPlugin.TryParsePort("-5", out _), "junk rejected");
+    }
+
+    private static void BarLevel()
+    {
+        var row = new LovenseOSRPlugin().RouteRows[LovenseChannels.Vibrate1];
+        var notified = 0;
+        row.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(LovenseRouteRow.Level)) notified++; };
+        row.Level = 0.5; Check(row.Level == 0.5 && notified == 1, "set");
+        row.Level = 0.502; Check(row.Level == 0.5 && notified == 1, "tiny change skipped");
+        row.Level = 7; Check(row.Level == 1, "clamped high");
+        row.Level = double.NaN; Check(row.Level == 0, "NaN = 0");
+        row.Level = 0.003; row.Level = 0; Check(row.Level == 0, "back to exactly 0");
     }
 
     private static void SettingsRoundTrip()

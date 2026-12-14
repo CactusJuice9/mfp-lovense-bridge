@@ -71,7 +71,8 @@
             </ItemsControl.ItemsPanel>
             <ItemsControl.ItemTemplate>
                 <DataTemplate>
-                    <StackPanel Orientation="Horizontal" Width="260" ToolTip="{Binding ToolTip}">
+                    <StackPanel Width="260" Margin="0 0 0 4" ToolTip="{Binding ToolTip}">
+                    <StackPanel Orientation="Horizontal">
                         <TextBlock Style="{StaticResource Label}" Text="{Binding Label}" Width="115"/>
                         <!-- fixed line (Position): plain text that follows the stroke axis, nothing to pick -->
                         <TextBlock Text="{Binding FixedText}" Visibility="{Binding FixedVisibility}" Width="125" Margin="0 2 20 2"
@@ -85,6 +86,17 @@
                                 </DataTemplate>
                             </ComboBox.ItemTemplate>
                         </ComboBox>
+                    </StackPanel>
+                    <!-- live bar: what the game sends on this function right now, in the MFP theme's primary color -->
+                    <Grid Height="3" Width="240" HorizontalAlignment="Left" Margin="0 1 0 0" SnapsToDevicePixels="True"
+                          ToolTip="Live: what the game is sending on this function right now">
+                        <Rectangle Fill="{DynamicResource PrimaryHueMidBrush}" Opacity="0.2" RadiusX="1.5" RadiusY="1.5"/>
+                        <Rectangle Fill="{DynamicResource PrimaryHueMidBrush}" RadiusX="1.5" RadiusY="1.5" RenderTransformOrigin="0,0.5">
+                            <Rectangle.RenderTransform>
+                                <ScaleTransform ScaleX="{Binding Level}"/>
+                            </Rectangle.RenderTransform>
+                        </Rectangle>
+                    </Grid>
                     </StackPanel>
                 </DataTemplate>
             </ItemsControl.ItemTemplate>

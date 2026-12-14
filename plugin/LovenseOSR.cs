@@ -1,6 +1,6 @@
 #:plugin
 #:name LovenseOSR
-#:version 1.1.0
+#:version 1.2.0
 #:author CactusJuice
 #:url https://github.com/CactusJuice9/mfp-lovense-bridge
 #:description Lets games with Lovense integration drive MFP axes (OSR / T-code) by pretending to be Lovense Remote's Game Mode API.
@@ -557,6 +557,7 @@ public class LovenseOSRPlugin : PluginBase
         var sw = Stopwatch.StartNew();
         var last = sw.Elapsed.TotalSeconds;
         var nextUi = 0.0;
+        var nextMeter = 0.0;
 
         while (!token.IsCancellationRequested)
         {
@@ -567,6 +568,12 @@ public class LovenseOSRPlugin : PluginBase
 
             try { Tick(dt, period); }
             catch (Exception e) { AddLog("Output error: " + e.Message); token.WaitHandle.WaitOne(500); }
+
+            if (now >= nextMeter)
+            {
+                nextMeter = now + 1.0 / 30;
+                UpdateMeters();
+            }
 
             if (now >= nextUi)
             {
@@ -751,6 +758,15 @@ public class LovenseOSRPlugin : PluginBase
         }
     }
 
+    /// <summary>Live bars under each function: what the game is sending right now (0..1).</summary>
+    private void UpdateMeters()
+    {
+        var s = Engine.Snapshot();
+        foreach (var row in RouteRows)
+            row.Level = s.Channels != null && row.Channel < s.Channels.Length ? s.Channels[row.Channel] : 0;
+        PositionRow.Level = s.Mode is LovenseEngine.Mode.Position or LovenseEngine.Mode.PatternV2 ? s.Position : 0;
+    }
+
     private string AxisActivity()
     {
         var active = _motion.AxisLevels.Where(kv => kv.Value > 0).Select(kv => $"{kv.Key} {kv.Value * 100:0}%").ToList();
@@ -832,6 +848,21 @@ public sealed class LovenseRouteRow : PropertyChangedBase
     public System.Windows.Visibility ChoiceVisibility => IsFixed ? System.Windows.Visibility.Collapsed : System.Windows.Visibility.Visible;
     public System.Windows.Visibility FixedVisibility => IsFixed ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed;
     private string _fixedText = "";
+
+    /// <summary>What the game sends on this function right now, 0..1 (the bar under it). Only changes
+    /// of at least 0.5 % notify, so an idle panel costs nothing.</summary>
+    private double _level;
+    public double Level
+    {
+        get => _level;
+        set
+        {
+            value = double.IsFinite(value) ? Math.Clamp(value, 0, 1) : 0;
+            if (Math.Abs(value - _level) < 0.005 && !(value == 0 && _level != 0)) return;
+            _level = value;
+            NotifyOfPropertyChange();
+        }
+    }
     public string FixedText { get => _fixedText; private set => SetAndNotify(ref _fixedText, value); }
 
     public static LovenseRouteRow Fixed(string label, string toolTip, string strokeAxis)
