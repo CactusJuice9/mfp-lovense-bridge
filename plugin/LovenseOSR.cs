@@ -1,6 +1,6 @@
 #:plugin
 #:name LovenseOSR
-#:version 1.5.2
+#:version 1.6.0
 #:author CactusJuice
 #:url https://github.com/CactusJuice9/mfp-lovense-bridge
 #:description Lets games with Lovense integration drive MFP axes (OSR / T-code) by pretending to be Lovense Remote's Game Mode API.

@@ -167,28 +167,27 @@
             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                 <ToggleButton IsChecked="{Binding Enabled}" Margin="0 0 10 0"/>
                 <TextBlock Text="{Binding StatusText}" FontWeight="Bold" VerticalAlignment="Center" Margin="0 0 12 0"/>
-                <TextBlock Text="{Binding ConnectShort}" VerticalAlignment="Center" Margin="0 0 12 0"/>
+                <TextBlock Text="{Binding ConnectShort}" VerticalAlignment="Center" Margin="0 0 6 0"/>
+                <Border Style="{StaticResource Info}" Margin="0 0 12 0">
+                    <material:PackIcon Kind="InformationOutline" Width="16" Height="16" Opacity="0.8"/>
+                    <Border.ToolTip>
+                        <TextBlock TextWrapping="Wrap" MaxWidth="420">
+                            <Bold><Run Text="{Binding ConnectLine, Mode=OneWay}"/></Bold>
+                            <LineBreak/><LineBreak/>
+                            Enter this IP and port in the game's Lovense settings. If the game only offers HTTPS ("SSL"), use the HTTPS port instead.
+                            A game on another device (with "Allow games on other devices" on) uses the LAN IP.
+                            <LineBreak/><LineBreak/>
+                            Close the real Lovense Remote app first (it uses the same ports).
+                            <LineBreak/><LineBreak/>
+                            Ports: an empty box uses the default shown in grey; HTTP port 0 turns HTTP off.
+                            <LineBreak/><LineBreak/>
+                            While the game plays, the plugin turns off the axis's motion provider, script and auto-home in MFP and restores them afterwards ("Take over axis while game plays").
+                        </TextBlock>
+                    </Border.ToolTip>
+                </Border>
                 <TextBlock Text="{Binding Activity}" VerticalAlignment="Center" Opacity="0.8"/>
             </StackPanel>
         </DockPanel>
     </plugin:PluginViewBase.ToolBarContent>
 
-    <StackPanel Orientation="Horizontal">
-        <TextBlock Text="{Binding ConnectLine}" FontWeight="Bold" FontSize="14" VerticalAlignment="Center" Margin="0 0 8 0"/>
-        <Border Style="{StaticResource Info}">
-            <material:PackIcon Kind="InformationOutline" Width="16" Height="16" Opacity="0.8"/>
-            <Border.ToolTip>
-                <TextBlock TextWrapping="Wrap" MaxWidth="420">
-                    Enter this IP and port in the game's Lovense settings. If the game only offers HTTPS ("SSL"), use the HTTPS port instead.
-                    A game on another device (with "Allow games on other devices" on) uses the LAN IP.
-                    <LineBreak/><LineBreak/>
-                    Close the real Lovense Remote app first (it uses the same ports).
-                    <LineBreak/><LineBreak/>
-                    Ports: an empty box uses the default shown in grey; HTTP port 0 turns HTTP off.
-                    <LineBreak/><LineBreak/>
-                    While the game plays, the plugin turns off the axis's motion provider, script and auto-home in MFP and restores them afterwards ("Take over axis while game plays").
-                </TextBlock>
-            </Border.ToolTip>
-        </Border>
-    </StackPanel>
 </plugin:PluginViewBase>
