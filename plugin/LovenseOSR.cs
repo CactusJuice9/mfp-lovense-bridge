@@ -1,6 +1,6 @@
 #:plugin
 #:name LovenseOSR
-#:version 1.5.0
+#:version 1.5.1
 #:author CactusJuice
 #:url https://github.com/CactusJuice9/mfp-lovense-bridge
 #:description Lets games with Lovense integration drive MFP axes (OSR / T-code) by pretending to be Lovense Remote's Game Mode API.
@@ -476,7 +476,7 @@ public class LovenseOSRPlugin : PluginBase
         w.FontFamily = System.Windows.Documents.TextElement.GetFontFamily(view);
         w.FontSize = System.Windows.Documents.TextElement.GetFontSize(view);
         Stylet.Xaml.View.SetActionTarget(w, this);
-        w.SourceInitialized += (_, _) => LovenseDarkTitleBar.Apply(w);
+        w.SourceInitialized += (_, _) => LovenseWindowFrame.Apply(w);
         w.Closed += (_, _) => _settingsWindow = null;
         _settingsWindow = w;
         w.Show();
@@ -1613,23 +1613,37 @@ public static class LovenseChannels
 }
 
 // =================================================================================================
-//  Dark title bar for the settings window when MFP uses a dark theme (Windows 10 20H1+ / 11).
+//  Settings window frame in MFP's colours: title bar and border in the theme's primary colour with
+//  white text, like MFP's own window (Windows 11). Older Windows: dark title bar on dark themes.
 // =================================================================================================
-public static class LovenseDarkTitleBar
+public static class LovenseWindowFrame
 {
     [System.Runtime.InteropServices.DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
+
+    private const int DarkMode = 20, BorderColor = 34, CaptionColor = 35, TextColor = 36;
+
+    private static int ColorRef(System.Windows.Media.Color c) => c.R | (c.G << 8) | (c.B << 16);
 
     public static void Apply(System.Windows.Window window)
     {
         try
         {
-            if (window.Background is not System.Windows.Media.SolidColorBrush b) return;
-            var c = b.Color;
-            if (0.299 * c.R + 0.587 * c.G + 0.114 * c.B > 128) return; // light theme: keep the normal title bar
             var hwnd = new System.Windows.Interop.WindowInteropHelper(window).Handle;
-            var on = 1;
-            DwmSetWindowAttribute(hwnd, 20, ref on, sizeof(int)); // DWMWA_USE_IMMERSIVE_DARK_MODE
+            void Set(int attribute, int value) => DwmSetWindowAttribute(hwnd, attribute, ref value, sizeof(int));
+
+            if (window.Background is System.Windows.Media.SolidColorBrush bg)
+            {
+                var c = bg.Color;
+                if (0.299 * c.R + 0.587 * c.G + 0.114 * c.B <= 128) Set(DarkMode, 1);
+            }
+            if (window.TryFindResource("PrimaryHueMidBrush") is System.Windows.Media.SolidColorBrush primary)
+            {
+                Set(CaptionColor, ColorRef(primary.Color));
+                Set(BorderColor, ColorRef(primary.Color));
+                var fg = window.TryFindResource("PrimaryHueMidForegroundBrush") is System.Windows.Media.SolidColorBrush f ? f.Color : System.Windows.Media.Colors.White;
+                Set(TextColor, ColorRef(fg));
+            }
         }
         catch { }
     }

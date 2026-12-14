@@ -158,17 +158,24 @@
     </plugin:PluginViewBase.Resources>
 
     <plugin:PluginViewBase.ToolBarContent>
-        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-            <ToggleButton IsChecked="{Binding Enabled}" Margin="0 0 10 0"/>
-            <TextBlock Text="{Binding StatusText}" FontWeight="Bold" VerticalAlignment="Center" Margin="0 0 12 0"/>
-            <TextBlock Text="{Binding ConnectShort}" VerticalAlignment="Center" Margin="0 0 12 0"/>
-            <TextBlock Text="{Binding Activity}" VerticalAlignment="Center" Opacity="0.8"/>
-        </StackPanel>
+        <DockPanel VerticalAlignment="Center" LastChildFill="True">
+            <!-- gear on the right, like MFP's own sections: opens the settings window -->
+            <Button DockPanel.Dock="Right" Command="{s:Action OpenSettings}" ToolTip="Settings"
+                    Style="{DynamicResource MaterialDesignToolButton}" Foreground="{DynamicResource MaterialDesignBody}" Padding="4 0" Margin="8 0 0 0" VerticalAlignment="Center">
+                <material:PackIcon Kind="Cog" Width="22" Height="22"/>
+            </Button>
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <ToggleButton IsChecked="{Binding Enabled}" Margin="0 0 10 0"/>
+                <TextBlock Text="{Binding StatusText}" FontWeight="Bold" VerticalAlignment="Center" Margin="0 0 12 0"/>
+                <TextBlock Text="{Binding ConnectShort}" VerticalAlignment="Center" Margin="0 0 12 0"/>
+                <TextBlock Text="{Binding Activity}" VerticalAlignment="Center" Opacity="0.8"/>
+            </StackPanel>
+        </DockPanel>
     </plugin:PluginViewBase.ToolBarContent>
 
     <StackPanel>
         <TextBlock Text="{Binding ConnectInfo}" TextWrapping="Wrap" FontWeight="Bold" FontSize="14" Margin="0 0 0 6"/>
-        <StackPanel Orientation="Horizontal" Margin="0 0 0 10">
+        <StackPanel Orientation="Horizontal">
             <TextBlock Text="{Binding ServerStatus, StringFormat=Server: {0}}" VerticalAlignment="Center" Margin="0 0 8 0"/>
             <Border Style="{StaticResource Info}">
                 <material:PackIcon Kind="InformationOutline" Width="16" Height="16" Opacity="0.8"/>
@@ -183,7 +190,5 @@
                 </Border.ToolTip>
             </Border>
         </StackPanel>
-        <Button Content="Settings" Command="{s:Action OpenSettings}" HorizontalAlignment="Left"
-                Style="{DynamicResource MaterialDesignOutlinedButton}"/>
     </StackPanel>
 </plugin:PluginViewBase>
