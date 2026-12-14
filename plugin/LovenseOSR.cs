@@ -1,6 +1,6 @@
 #:plugin
 #:name LovenseOSR
-#:version 1.0.0
+#:version 1.1.0
 #:author CactusJuice
 #:url https://github.com/CactusJuice9/mfp-lovense-bridge
 #:description Lets games with Lovense integration drive MFP axes (OSR / T-code) by pretending to be Lovense Remote's Game Mode API.
@@ -17,8 +17,10 @@
 //
 //    Game --HTTP(S) POST /command--> [this plugin, inside MFP] --Axis::Value::Set--> MFP --> OSR
 //
-//  Vibration-style commands (Vibrate/Thrusting/...) become a stroke whose speed follows the
-//  intensity; stroker commands (Position, PatternV2) move the stroke axis directly.
+//  Each Lovense function (Vibrate, Vibrate1-3, Thrusting, Depth, ...) is routed by the user: to
+//  the stroke axis (intensity = stroke speed, Depth = stroke length), to any other axis (intensity
+//  as the axis value, e.g. V0/V1 for vibration motors) or nowhere. Stroker commands (Position,
+//  PatternV2) move the stroke axis directly.
 //
 //  Install: copy LovenseOSR.cs + LovenseOSR.xaml into <MFP>\Plugins\, start MFP, open the
 //  Plugins tab and start "LovenseOSR". In the game, enter IP 127.0.0.1 and port 20010
@@ -46,12 +48,12 @@ public class LovenseOSRPlugin : PluginBase
 
     // ---------------------------------------------------------------- settings (saved by MFP)
     private bool _enabled = true;
-    private int _httpPort = 20010;
+    public const int DefaultHttpPort = 20010, DefaultHttpsPort = 30010;
+    private int? _httpPort;   // null = default (shown greyed out in the empty box)
     private bool _httpsEnabled = true;
-    private int _httpsPort = 30010;
+    private int? _httpsPort;
     private bool _listenOnLan;
     private string _axisName = "L0";
-    private string _vibrateAxisName = "";
     private int _updateRate = 50;
     private double _minSpeedHz = 0.5;
     private double _maxSpeedHz = 2.5;
@@ -67,15 +69,163 @@ public class LovenseOSRPlugin : PluginBase
     private bool _takeControl = true;
 
     [JsonProperty] public bool Enabled { get => _enabled; set { if (SetAndNotify(ref _enabled, value)) { _serverDirty = true; if (!value) Engine.StopAll(); } } }
-    [JsonProperty] public int HttpPort { get => _httpPort; set { if (SetAndNotify(ref _httpPort, Math.Clamp(value, 0, 65535))) _serverDirty = true; } }
+    /// <summary>Port the user typed, or null for the default (20010). 0 = HTTP off.</summary>
+    [JsonProperty] public int? HttpPort { get => _httpPort; set { if (SetAndNotify(ref _httpPort, value is int p ? Math.Clamp(p, 0, 65535) : null)) { _serverDirty = true; NotifyOfPropertyChange(nameof(HttpPortText)); } } }
     [JsonProperty] public bool HttpsEnabled { get => _httpsEnabled; set { if (SetAndNotify(ref _httpsEnabled, value)) _serverDirty = true; } }
-    [JsonProperty] public int HttpsPort { get => _httpsPort; set { if (SetAndNotify(ref _httpsPort, Math.Clamp(value, 0, 65535))) _serverDirty = true; } }
+    /// <summary>Port the user typed, or null for the default (30010).</summary>
+    [JsonProperty] public int? HttpsPort { get => _httpsPort; set { if (SetAndNotify(ref _httpsPort, value is int p ? Math.Clamp(p, 0, 65535) : null)) { _serverDirty = true; NotifyOfPropertyChange(nameof(HttpsPortText)); } } }
+    public int EffectiveHttpPort => _httpPort ?? DefaultHttpPort;
+    public int EffectiveHttpsPort => _httpsPort ?? DefaultHttpsPort;
+    /// <summary>Panel text boxes: empty = default port (the box then shows it greyed out).</summary>
+    public string HttpPortText { get => _httpPort?.ToString() ?? ""; set { if (TryParsePort(value, out var p)) HttpPort = p; else NotifyOfPropertyChange(); } }
+    public string HttpsPortText { get => _httpsPort?.ToString() ?? ""; set { if (TryParsePort(value, out var p)) HttpsPort = p; else NotifyOfPropertyChange(); } }
+    public string DefaultHttpPortHint => DefaultHttpPort.ToString();
+    public string DefaultHttpsPortHint => DefaultHttpsPort.ToString();
+
+    /// <summary>"" = default (null), 0..65535 = that port; anything else is rejected.</summary>
+    public static bool TryParsePort(string text, out int? port)
+    {
+        port = null;
+        text = (text ?? "").Trim();
+        if (text.Length == 0) return true;
+        if (!int.TryParse(text, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var p) || p > 65535) return false;
+        port = p;
+        return true;
+    }
     /// <summary>Listen on all network interfaces (game on another PC / phone) instead of only this PC.</summary>
     [JsonProperty] public bool ListenOnLan { get => _listenOnLan; set { if (SetAndNotify(ref _listenOnLan, value)) _serverDirty = true; } }
-    /// <summary>MFP axis that strokes (L0 on an OSR).</summary>
-    [JsonProperty] public string AxisName { get => _axisName; set => SetAndNotify(ref _axisName, (value ?? "").Trim()); }
-    /// <summary>Optional MFP axis that gets the raw intensity 0..1 (e.g. V0 for a vibrator). Empty = off.</summary>
-    [JsonProperty] public string VibrateAxisName { get => _vibrateAxisName; set => SetAndNotify(ref _vibrateAxisName, (value ?? "").Trim()); }
+    /// <summary>The one MFP axis that strokes / follows positions (L0 on an OSR). Empty = none.</summary>
+    [JsonProperty] public string AxisName
+    {
+        get => _axisName;
+        set
+        {
+            if (!SetAndNotify(ref _axisName, (value ?? "").Trim())) return;
+            EnsureAxisOption(_axisName);
+            NotifyOfPropertyChange(nameof(StrokeAxisChoice));
+            UpdateRoutingInfo();
+        }
+    }
+
+    /// <summary>Stroke axis dropdown: "Off" or an axis name.</summary>
+    public string StrokeAxisChoice
+    {
+        get => string.IsNullOrEmpty(_axisName) ? LovenseChannels.Off : _axisName;
+        set => AxisName = value == null || value == LovenseChannels.Off ? "" : value;
+    }
+
+    private List<string> _axisNames = DefaultAxisNames();
+    private List<string> _strokeAxisOptions;
+    public List<string> StrokeAxisOptions { get => _strokeAxisOptions ??= [LovenseChannels.Off, .. _axisNames]; private set => SetAndNotify(ref _strokeAxisOptions, value); }
+
+    /// <summary>One dropdown per Lovense function: Stroke / Stroke length (Depth) / Off / an axis.</summary>
+    public List<LovenseRouteRow> RouteRows => _routeRows ??= CreateRouteRows();
+    private List<LovenseRouteRow> _routeRows;
+
+    /// <summary>Saved as { "Vibrate1": "V0", "Thrusting": "Stroke", ... }. Replace: the getter builds a new
+    /// dictionary, so loading must go through the setter instead of filling that copy.</summary>
+    [JsonProperty(ObjectCreationHandling = ObjectCreationHandling.Replace)]
+    public Dictionary<string, string> Routes
+    {
+        get => RouteRows.ToDictionary(r => LovenseChannels.All[r.Channel].Key, r => r.Target);
+        set
+        {
+            if (value == null) return;
+            foreach (var row in RouteRows)
+                if (value.TryGetValue(LovenseChannels.All[row.Channel].Key, out var target) && !string.IsNullOrWhiteSpace(target))
+                    row.Target = NormalizeRoute(row.Channel, target);
+        }
+    }
+
+    private volatile string[] _routes;
+
+    private string _routingInfo = "";
+    /// <summary>Warnings about the routing (e.g. a channel sent to the stroke axis), shown in the panel.</summary>
+    public string RoutingInfo { get => _routingInfo; private set => SetAndNotify(ref _routingInfo, value); }
+
+    public static List<string> DefaultAxisNames() => ["L0", "L1", "L2", "R0", "R1", "R2", "V0", "V1", "V2", "A0", "A1", "A2"];
+
+    /// <summary>Axis names of the device selected in MFP, or the usual T-code axes outside MFP.</summary>
+    private static List<string> ReadAxisNames()
+    {
+        try
+        {
+            var names = DeviceAxis.All.Select(a => a.Name).Where(n => !string.IsNullOrEmpty(n)).ToList();
+            if (names.Count > 0) return names;
+        }
+        catch { }
+        return DefaultAxisNames();
+    }
+
+    public static List<string> RouteOptions(int channel, IEnumerable<string> axes)
+    {
+        var list = new List<string>();
+        if (channel is LovenseChannels.Vibrate2 or LovenseChannels.Vibrate3) list.Add(LovenseChannels.LikeMotor1);
+        list.Add(LovenseChannels.Stroke);
+        if (channel == LovenseChannels.Depth) list.Add(LovenseChannels.StrokeLength);
+        list.Add(LovenseChannels.Off);
+        list.AddRange(axes);
+        return list;
+    }
+
+    private string NormalizeRoute(int channel, string target)
+    {
+        target = (target ?? "").Trim();
+        if (target.Length == 0 || target.Equals(LovenseChannels.Off, StringComparison.OrdinalIgnoreCase)) return LovenseChannels.Off;
+        if (target.Equals(LovenseChannels.Stroke, StringComparison.OrdinalIgnoreCase)) return LovenseChannels.Stroke;
+        if (target.Equals(LovenseChannels.LikeMotor1, StringComparison.OrdinalIgnoreCase))
+            return channel is LovenseChannels.Vibrate2 or LovenseChannels.Vibrate3 ? LovenseChannels.LikeMotor1 : LovenseChannels.Stroke;
+        if (target.Equals(LovenseChannels.StrokeLength, StringComparison.OrdinalIgnoreCase))
+            return channel == LovenseChannels.Depth ? LovenseChannels.StrokeLength : LovenseChannels.Stroke;
+        var known = _axisNames.FirstOrDefault(a => a.Equals(target, StringComparison.OrdinalIgnoreCase));
+        if (known != null) return known;
+        EnsureAxisOption(target);
+        return target;
+    }
+
+    /// <summary>A saved axis the current device doesn't list stays selectable instead of vanishing.</summary>
+    private void EnsureAxisOption(string axis)
+    {
+        if (string.IsNullOrEmpty(axis) || axis == LovenseChannels.Off || _axisNames.Contains(axis, StringComparer.OrdinalIgnoreCase)) return;
+        _axisNames = [.. _axisNames, axis];
+        RefreshOptions();
+    }
+
+    private void RefreshOptions()
+    {
+        if (_routeRows == null) return;
+        StrokeAxisOptions = [LovenseChannels.Off, .. _axisNames];
+        NotifyOfPropertyChange(nameof(StrokeAxisChoice));
+        foreach (var row in RouteRows)
+            row.SetOptions(RouteOptions(row.Channel, _axisNames));
+    }
+
+    private void OnRouteChanged()
+    {
+        _routes = RouteRows.Select(r => r.Target).ToArray();
+        UpdateRoutingInfo();
+    }
+
+    private void UpdateRoutingInfo()
+    {
+        if (_routeRows == null) return;
+        var notes = new List<string>();
+        foreach (var row in RouteRows.Where(r => !string.IsNullOrEmpty(_axisName) && r.Target.Equals(_axisName, StringComparison.OrdinalIgnoreCase)))
+            notes.Add($"{row.Label} -> {row.Target} is ignored: {row.Target} is the stroke axis.");
+        if (string.IsNullOrEmpty(_axisName) && RouteRows.Any(r => r.Target is LovenseChannels.Stroke or LovenseChannels.StrokeLength))
+            notes.Add("No stroke axis selected: functions set to Stroke do nothing.");
+        RoutingInfo = string.Join("\n", notes);
+    }
+
+    // (MFP plugins must not declare constructors, so the rows are created on first use.)
+    private List<LovenseRouteRow> CreateRouteRows()
+    {
+        _routeRows = Enumerable.Range(0, LovenseChannels.Count)
+            .Select(c => new LovenseRouteRow(c, LovenseChannels.All[c].Label, RouteOptions(c, _axisNames), LovenseChannels.DefaultRoute(c), OnRouteChanged))
+            .ToList();
+        OnRouteChanged();
+        return _routeRows;
+    }
     [JsonProperty] public int UpdateRate { get => _updateRate; set => SetAndNotify(ref _updateRate, Math.Clamp(value, 10, 200)); }
     /// <summary>Strokes per second at the lowest intensity.</summary>
     [JsonProperty] public double MinSpeedHz { get => _minSpeedHz; set => SetAndNotify(ref _minSpeedHz, Math.Clamp(value, 0.05, 10)); }
@@ -103,7 +253,7 @@ public class LovenseOSRPlugin : PluginBase
 
     /// <summary>Settings format version, for one-time upgrades of saved configs.</summary>
     [JsonProperty] public int SettingsVersion { get; set; } = CurrentSettingsVersion;
-    private const int CurrentSettingsVersion = 2;
+    private const int CurrentSettingsVersion = 3;
 
     /// <summary>MFP loads/saves [JsonProperty] settings here; upgrade old configs before they are applied.</summary>
     public override void HandleSettings(JObject settings, SettingsAction action)
@@ -113,12 +263,25 @@ public class LovenseOSRPlugin : PluginBase
         base.HandleSettings(settings, action);
     }
 
-    /// <summary>v1 (no SettingsVersion) saved the old default toy "lush"; v2 defaults to "solace pro".</summary>
+    /// <summary>
+    /// v1 (no SettingsVersion) saved the old default toy "lush"; v2 defaults to "solace pro".
+    /// v3: ports are empty unless the user typed one (the saved old defaults become empty again), and
+    /// the single "Vibration axis" becomes a route of the vibration motors to that axis.
+    /// </summary>
     public static void UpgradeSettings(JObject settings)
     {
         var version = settings["SettingsVersion"]?.Type == JTokenType.Integer ? (int)settings["SettingsVersion"] : 1;
         if (version < 2 && string.Equals((string)settings["ToyName"], "lush", StringComparison.OrdinalIgnoreCase))
             settings["ToyName"] = "solace pro";
+        if (version < 3)
+        {
+            if (settings["HttpPort"]?.Type == JTokenType.Integer && (int)settings["HttpPort"] == DefaultHttpPort) settings.Remove("HttpPort");
+            if (settings["HttpsPort"]?.Type == JTokenType.Integer && (int)settings["HttpsPort"] == DefaultHttpsPort) settings.Remove("HttpsPort");
+            var vib = ((string)settings["VibrateAxisName"])?.Trim();
+            if (!string.IsNullOrEmpty(vib) && settings["Routes"] == null)
+                settings["Routes"] = new JObject { ["Vibrate1"] = vib };
+            settings.Remove("VibrateAxisName");
+        }
         settings["SettingsVersion"] = CurrentSettingsVersion;
     }
 
@@ -153,6 +316,10 @@ public class LovenseOSRPlugin : PluginBase
     {
         Engine.ToyName = _toyName;
         Engine.Logger = AddLog;
+        _ = RouteRows;
+        var saved = _axisNames.Except(DefaultAxisNames(), StringComparer.OrdinalIgnoreCase);
+        _axisNames = ReadAxisNames().Union(saved, StringComparer.OrdinalIgnoreCase).ToList();
+        RefreshOptions();
         AddLog("Plugin started.");
         StartThread(OutputLoop);
         StartThread(ServerLoop);
@@ -213,28 +380,30 @@ public class LovenseOSRPlugin : PluginBase
         var parts = new List<string>();
         bool httpOk = false, httpsOk = false;
 
-        if (_httpPort > 0)
+        var httpPort = EffectiveHttpPort;
+        var httpsPort = EffectiveHttpsPort;
+        if (httpPort > 0)
         {
             _http = new LovenseHttpServer("HTTP", HandleRequest, AddLog);
-            httpOk = _http.Start(address, _httpPort, null);
-            parts.Add(httpOk ? $"HTTP :{_httpPort}" : $"HTTP :{_httpPort} FAILED ({_http.Error})");
+            httpOk = _http.Start(address, httpPort, null);
+            parts.Add(httpOk ? $"HTTP :{httpPort}" : $"HTTP :{httpPort} FAILED ({_http.Error})");
         }
 
-        if (_httpsEnabled && _httpsPort > 0)
+        if (_httpsEnabled && httpsPort > 0)
         {
             try
             {
                 _cert ??= LovenseHttpServer.CreateSelfSignedCertificate();
                 _https = new LovenseHttpServer("HTTPS", HandleRequest, AddLog);
-                httpsOk = _https.Start(address, _httpsPort, _cert);
-                parts.Add(httpsOk ? $"HTTPS :{_httpsPort}" : $"HTTPS :{_httpsPort} FAILED ({_https.Error})");
+                httpsOk = _https.Start(address, httpsPort, _cert);
+                parts.Add(httpsOk ? $"HTTPS :{httpsPort}" : $"HTTPS :{httpsPort} FAILED ({_https.Error})");
             }
             catch (Exception e) { parts.Add("HTTPS FAILED (" + e.Message + ")"); }
         }
 
         ServerStatus = (_listenOnLan ? "LAN " : "local ") + string.Join(", ", parts);
         AddLog("Listening: " + ServerStatus);
-        UpdateConnectInfo(httpOk ? _httpPort : 0, httpsOk ? _httpsPort : 0);
+        UpdateConnectInfo(httpOk ? httpPort : 0, httpsOk ? httpsPort : 0);
     }
 
     /// <summary>Builds the "enter this in the game" text from the ports that really started.</summary>
@@ -308,7 +477,8 @@ public class LovenseOSRPlugin : PluginBase
     {
         var s = Engine.Snapshot();
         var axes = new JObject();
-        foreach (var name in new[] { _axisName, _vibrateAxisName }.Where(n => !string.IsNullOrEmpty(n)).Distinct())
+        var routed = (_routes ?? []).Where(r => !LovenseChannels.IsSpecial(r));
+        foreach (var name in new[] { _axisName }.Concat(routed).Where(n => !string.IsNullOrEmpty(n)).Distinct(StringComparer.OrdinalIgnoreCase))
         {
             if (!DeviceAxis.TryParse(name, out var axis)) { axes[name] = "unknown axis - check the axis name / selected device in MFP"; continue; }
             var info = new JObject();
@@ -327,6 +497,8 @@ public class LovenseOSRPlugin : PluginBase
             ["connect"] = ConnectInfo,
             ["mode"] = s.Mode.ToString(),
             ["intensity"] = Math.Round(s.Level * 20, 2),
+            ["channels"] = new JObject(Enumerable.Range(0, LovenseChannels.Count).Select(c => new JProperty(LovenseChannels.All[c].Key,
+                new JObject { ["level"] = Math.Round(s.Channels[c] * 20, 2), ["route"] = _routes?[c] }))),
             ["strokesPerSecond"] = Math.Round(_motion.CurrentHz, 3),
             ["position"] = Math.Round(s.Position, 4),
             ["mfpAxisValues"] = axes,
@@ -380,7 +552,7 @@ public class LovenseOSRPlugin : PluginBase
 
         var m = _motion;
         m.StrokeAxis = _axisName;
-        m.VibrateAxis = _vibrateAxisName;
+        m.Routes = _routes;
         m.MinSpeedHz = _minSpeedHz;
         m.MaxSpeedHz = _maxSpeedHz;
         m.ScaleStroke = _scaleStroke;
@@ -526,7 +698,7 @@ public class LovenseOSRPlugin : PluginBase
         StatusText = _enabled ? (s.Mode == LovenseEngine.Mode.Idle ? "Waiting for game" : s.Mode.ToString()) : "Disabled";
         Activity = s.Mode switch
         {
-            LovenseEngine.Mode.Levels => $"Intensity {s.Level * 20:0.#}/20  →  {_motion.CurrentHz:0.00} strokes/s",
+            LovenseEngine.Mode.Levels => (_motion.Level > 0 ? $"Stroke {_motion.Level * 20:0.#}/20  →  {_motion.CurrentHz:0.00} strokes/s" : "Stroke off") + AxisActivity(),
             LovenseEngine.Mode.Position or LovenseEngine.Mode.PatternV2 => $"Position {s.Position * 100:0}%",
             _ => s.LastClient == null ? "No game has connected yet" : $"Last game request: {s.LastClient}, {s.SecondsSinceCommand:0}s ago",
         };
@@ -538,12 +710,58 @@ public class LovenseOSRPlugin : PluginBase
         }
     }
 
+    private string AxisActivity()
+    {
+        var active = _motion.AxisLevels.Where(kv => kv.Value > 0).Select(kv => $"{kv.Key} {kv.Value * 100:0}%").ToList();
+        return active.Count > 0 ? "   " + string.Join(", ", active) : "";
+    }
+
     private void AddLog(string line)
     {
         Log.Info(line);
         _log.Enqueue($"{DateTime.Now:HH:mm:ss}  {line}");
         while (_log.Count > 200 && _log.TryDequeue(out _)) { }
         _logDirty = true;
+    }
+}
+
+/// <summary>One line of the routing table in the panel: a Lovense function and where it goes.</summary>
+public sealed class LovenseRouteRow : PropertyChangedBase
+{
+    private readonly Action _changed;
+    private string _target;
+    private List<string> _options;
+
+    public LovenseRouteRow(int channel, string label, List<string> options, string target, Action changed)
+    {
+        Channel = channel;
+        Label = label;
+        _options = options;
+        _target = target;
+        _changed = changed;
+    }
+
+    public int Channel { get; }
+    public string Label { get; }
+    public List<string> Options { get => _options; private set => SetAndNotify(ref _options, value); }
+
+    public string Target
+    {
+        get => _target;
+        set
+        {
+            if (string.IsNullOrWhiteSpace(value)) return; // the ComboBox briefly clears it while its options change
+            if (!_options.Contains(value)) Options = [.. _options, value];
+            if (SetAndNotify(ref _target, value)) _changed?.Invoke();
+        }
+    }
+
+    /// <summary>New option list (axes of the selected device); keeps the current target selectable.</summary>
+    public void SetOptions(List<string> options)
+    {
+        if (!options.Contains(_target)) options = [.. options, _target];
+        Options = options;
+        NotifyOfPropertyChange(nameof(Target));
     }
 }
 
@@ -558,6 +776,7 @@ public sealed class LovenseEngine
     {
         public Mode Mode;
         public double Level;               // Levels: 0..1, max over all active functions
+        public double[] Channels;          // Levels: 0..1 per LovenseChannel (null = every channel at Level)
         public double Position;            // Position / PatternV2: 0..1
         public bool NewPosition;           // Position: a new target arrived since the last frame
         public double PositionDurationSec; // Position: how long to take to get there
@@ -566,15 +785,16 @@ public sealed class LovenseEngine
 
     public struct Status
     {
-        public Mode Mode; public double Level; public double Position;
+        public Mode Mode; public double Level; public double Position; public double[] Channels;
         public string LastClient; public double SecondsSinceCommand;
     }
 
-    // Lovense function letters, as used by Pattern's F: field.
+    // Lovense function letters, as used by Pattern's F: field. 'v' (Vibrate) drives every vibration
+    // motor; '1'/'2'/'3' are single motors (Vibrate1/2/3, e.g. the Edge's two motors) and win over 'v'.
     public const string AllLetters = "vrptfsdo";
     private static readonly Dictionary<string, (char Letter, double Max)> Functions = new(StringComparer.OrdinalIgnoreCase)
     {
-        ["Vibrate"] = ('v', 20), ["Vibrate1"] = ('v', 20), ["Vibrate2"] = ('v', 20), ["Vibrate3"] = ('v', 20),
+        ["Vibrate"] = ('v', 20), ["Vibrate1"] = ('1', 20), ["Vibrate2"] = ('2', 20), ["Vibrate3"] = ('3', 20),
         ["Rotate"] = ('r', 20), ["Pump"] = ('p', 3), ["Thrusting"] = ('t', 20), ["Fingering"] = ('f', 20),
         ["Suction"] = ('s', 20), ["Depth"] = ('d', 3), ["Oscillate"] = ('o', 20),
     };
@@ -607,6 +827,7 @@ public sealed class LovenseEngine
     private double _v2PlayAt = double.NaN, _v2StartMs, _v2TimeMs;
     private double _lastPosition = 0.5;
     private double _lastLevel;
+    private double[] _lastChannels = new double[LovenseChannels.Count];
 
     public double LastCommandAt { get; private set; } = double.NegativeInfinity;
     public string LastClient { get; private set; }
@@ -877,6 +1098,7 @@ public sealed class LovenseEngine
 
             if (lower is "gettoys" or "getdevices") return GetToysLegacy();
             if (lower is "getbattery") return new JObject { ["code"] = 200, ["data"] = 100, ["type"] = "OK" };
+            if (lower is "vibrate1" or "vibrate2" or "vibrate3") return Legacy(lower[^1], v / 20, now, name);
             if (lower.StartsWith("vibrate") || lower.StartsWith("avibrate")) return Legacy('v', v / 20, now, name);
             if (lower.StartsWith("rotate") || lower.StartsWith("arotate")) return Legacy('r', v / 20, now, name);
             if (lower.StartsWith("airauto") || lower.StartsWith("airin") || lower.StartsWith("airout")) return Legacy('p', v / 3, now, name);
@@ -924,12 +1146,17 @@ public sealed class LovenseEngine
                 case Mode.Levels:
                 {
                     var level = 0.0;
+                    var raw = new Dictionary<char, double>();
                     foreach (var key in _sources.Keys.ToList())
                     {
                         var l = _sources[key].Level(now);
                         if (l == null) { _sources.Remove(key); continue; }
+                        raw[key] = l.Value;
                         level = Math.Max(level, l.Value);
                     }
+
+                    f.Channels = LovenseChannels.FromLetters(raw);
+                    _lastChannels = f.Channels;
 
                     if (_sources.Count == 0)
                     {
@@ -986,6 +1213,7 @@ public sealed class LovenseEngine
             {
                 Mode = _mode,
                 Level = _lastLevel,
+                Channels = _mode == Mode.Levels ? (double[])_lastChannels.Clone() : new double[LovenseChannels.Count],
                 Position = _lastPosition,
                 LastClient = LastClient,
                 SecondsSinceCommand = double.IsFinite(LastCommandAt) ? (Clock() - LastCommandAt) / 1000 : double.NaN,
@@ -1054,6 +1282,51 @@ public sealed class LovenseEngine
 }
 
 // =================================================================================================
+//  The Lovense functions a game can drive, each of which the user routes to the stroke, to its own
+//  MFP axis, or nowhere.
+// =================================================================================================
+public static class LovenseChannels
+{
+    public const int Vibrate1 = 0, Vibrate2 = 1, Vibrate3 = 2, Rotate = 3, Thrusting = 4, Oscillate = 5,
+                     Pump = 6, Suction = 7, Fingering = 8, Depth = 9, Count = 10;
+
+    /// <summary>Settings key and panel label of every channel, in index order.</summary>
+    public static readonly (string Key, string Label)[] All =
+    [
+        ("Vibrate1", "Vibrate / motor 1"), ("Vibrate2", "Vibrate motor 2"), ("Vibrate3", "Vibrate motor 3"),
+        ("Rotate", "Rotate"), ("Thrusting", "Thrusting"), ("Oscillate", "Oscillate"), ("Pump", "Pump"),
+        ("Suction", "Suction"), ("Fingering", "Fingering"), ("Depth", "Depth"),
+    ];
+
+    /// <summary>Route targets besides an axis name.</summary>
+    public const string Stroke = "Stroke", StrokeLength = "Stroke length", Off = "Off", LikeMotor1 = "Like motor 1";
+
+    /// <summary>Everything strokes, Depth sets the stroke length, motors 2/3 go wherever motor 1 goes
+    /// (a plain Vibrate command drives every motor, so routing motor 1 is enough for one-motor toys).</summary>
+    public static string DefaultRoute(int channel) => channel switch
+    {
+        Depth => StrokeLength,
+        Vibrate2 or Vibrate3 => LikeMotor1,
+        _ => Stroke,
+    };
+
+    /// <summary>Route names that are not axes.</summary>
+    public static bool IsSpecial(string route) => route is Stroke or StrokeLength or Off or LikeMotor1;
+
+    /// <summary>Engine letters -> channel levels. A motor without its own VibrateN command follows Vibrate.</summary>
+    public static double[] FromLetters(IReadOnlyDictionary<char, double> raw)
+    {
+        double Get(char k) => raw.TryGetValue(k, out var v) ? v : 0;
+        double Motor(char k) => raw.TryGetValue(k, out var v) ? v : Get('v');
+        var c = new double[Count];
+        c[Vibrate1] = Motor('1'); c[Vibrate2] = Motor('2'); c[Vibrate3] = Motor('3');
+        c[Rotate] = Get('r'); c[Thrusting] = Get('t'); c[Oscillate] = Get('o'); c[Pump] = Get('p');
+        c[Suction] = Get('s'); c[Fingering] = Get('f'); c[Depth] = Get('d');
+        return c;
+    }
+}
+
+// =================================================================================================
 //  Turns engine frames into axis values. Pure logic (no MFP types) so it can be tested.
 // =================================================================================================
 public sealed class LovenseMotion
@@ -1062,8 +1335,12 @@ public sealed class LovenseMotion
     public readonly record struct Output(string Axis, double Value, double DurationSec, bool Continuous);
 
     // settings
+    /// <summary>The one axis that moves: Position / PatternV2 positions, and strokes whose speed and
+    /// length come from the channels routed to "Stroke" / "Stroke length".</summary>
     public string StrokeAxis = "L0";
-    public string VibrateAxis = "";
+    /// <summary>Per LovenseChannels index: Stroke, Stroke length, Off (or empty), or an MFP axis name
+    /// that gets the channel's level 0..1. Null = defaults (everything strokes, Depth = stroke length).</summary>
+    public string[] Routes;
     public double MinSpeedHz = 0.5, MaxSpeedHz = 2.5;
     public bool ScaleStroke = true;
     public double MinStroke = 0.3;
@@ -1073,15 +1350,41 @@ public sealed class LovenseMotion
     public double LevelSmoothingSec = 0.3;
 
     // state
-    private LovenseEngine.Mode _lastMode = LovenseEngine.Mode.Idle;
-    private double _level, _phase;
+    private double _level, _depth, _phase;
+    private bool _stroking;
+    private bool _positioning;
     private double _lastSent = double.NaN;
-    private bool _vibrateActive;
+    private readonly Dictionary<string, double> _axisLevels = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _activeAxes = new(StringComparer.OrdinalIgnoreCase);
 
-    public bool IsIdle => _lastMode == LovenseEngine.Mode.Idle;
+    public bool IsIdle => !_stroking && !_positioning && _activeAxes.Count == 0;
     public double Level => _level;
     public double CurrentHz => _level > 0 ? MinSpeedHz + (MaxSpeedHz - MinSpeedHz) * _level : 0;
     public double LastSent => _lastSent;
+    /// <summary>Last level sent to each extra (vibration) axis, for the panel.</summary>
+    public IReadOnlyDictionary<string, double> AxisLevels => _axisLevels;
+
+    /// <summary>Where a channel goes, with "Like motor 1" resolved.</summary>
+    public string Route(int channel)
+    {
+        var r = Routes != null && channel < Routes.Length ? Routes[channel] : null;
+        r = string.IsNullOrWhiteSpace(r) ? (Routes == null ? LovenseChannels.DefaultRoute(channel) : LovenseChannels.Off) : r.Trim();
+        if (r.Equals(LovenseChannels.LikeMotor1, StringComparison.OrdinalIgnoreCase))
+            return channel == LovenseChannels.Vibrate1 ? LovenseChannels.Stroke : Route(LovenseChannels.Vibrate1);
+        return r;
+    }
+
+    private static bool IsAxisRoute(string r) => !r.Equals(LovenseChannels.Stroke, StringComparison.OrdinalIgnoreCase)
+                                                 && !r.Equals(LovenseChannels.StrokeLength, StringComparison.OrdinalIgnoreCase)
+                                                 && !r.Equals(LovenseChannels.Off, StringComparison.OrdinalIgnoreCase)
+                                                 && !r.Equals(LovenseChannels.LikeMotor1, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Channels routed to an axis that is also the stroke axis are ignored (the stroke owns it).</summary>
+    public bool IsConflict(int channel)
+    {
+        var r = Route(channel);
+        return IsAxisRoute(r) && !string.IsNullOrEmpty(StrokeAxis) && r.Equals(StrokeAxis, StringComparison.OrdinalIgnoreCase);
+    }
 
     public List<Output> Tick(LovenseEngine.Frame frame, double dt, double period)
     {
@@ -1093,68 +1396,110 @@ public sealed class LovenseMotion
         var lo = userLo + (userHi - userLo) * frame.StrokeLo;
         var hi = userLo + (userHi - userLo) * frame.StrokeHi;
 
-        var mode = frame.Mode;
-        if (mode != LovenseEngine.Mode.Levels)
-            _level = 0;
+        double Channel(int c) => frame.Channels != null && c < frame.Channels.Length ? frame.Channels[c] : frame.Level;
 
-        switch (mode)
+        // Split the channels: stroke speed, stroke length, and one level per extra axis.
+        double speedTarget = 0, depthTarget = 0;
+        var hasDepth = false;
+        var axisTargets = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+        if (frame.Mode == LovenseEngine.Mode.Levels)
+        {
+            for (var c = 0; c < LovenseChannels.Count; c++)
+            {
+                var route = Route(c);
+                var v = Math.Clamp(Channel(c), 0, 1);
+                if (route.Equals(LovenseChannels.Stroke, StringComparison.OrdinalIgnoreCase)) speedTarget = Math.Max(speedTarget, v);
+                else if (route.Equals(LovenseChannels.StrokeLength, StringComparison.OrdinalIgnoreCase)) { hasDepth = true; depthTarget = Math.Max(depthTarget, v); }
+                else if (IsAxisRoute(route) && !IsConflict(c)) axisTargets[route] = Math.Max(axisTargets.GetValueOrDefault(route), v);
+            }
+
+            // A game that only sends Depth still strokes (at that level), as before.
+            if (speedTarget <= 0 && depthTarget > 0) speedTarget = depthTarget;
+        }
+
+        var k = LevelSmoothingSec <= 0 ? 1 : Math.Min(1, dt / LevelSmoothingSec);
+
+        switch (frame.Mode)
         {
             case LovenseEngine.Mode.Levels:
             {
-                var target = frame.Level;
-                var k = LevelSmoothingSec <= 0 ? 1 : Math.Min(1, dt / LevelSmoothingSec);
-                _level += (target - _level) * k;
-                if (target <= 0 && _level < 0.02) _level = 0;
+                _positioning = false;
+                _level += (speedTarget - _level) * k;
+                if (speedTarget <= 0 && _level < 0.02) _level = 0;
+                _depth = hasDepth && depthTarget > 0 ? _depth + (depthTarget - _depth) * k : 0;
 
                 if (_level <= 0)
                 {
-                    GoIdle(outputs);
-                    mode = LovenseEngine.Mode.Idle;
+                    StrokeIdle(outputs);
                     break;
                 }
 
-                var amp = ScaleStroke ? MinStroke + (1 - MinStroke) * _level : 1.0;
+                // Stroke length: from the Depth channel when the game sends one, else from intensity.
+                var amp = _depth > 0 ? MinStroke + (1 - MinStroke) * _depth
+                        : ScaleStroke ? MinStroke + (1 - MinStroke) * _level : 1.0;
                 var mid = (lo + hi) / 2;
                 var half = (hi - lo) / 2 * amp;
 
-                if (_lastMode != LovenseEngine.Mode.Levels)
+                if (!_stroking)
                 {
                     // Start the wave from where the axis is now, so it doesn't jump.
                     var from = double.IsFinite(_lastSent) ? Flip(_lastSent, lo, hi) : mid;
                     _phase = half > 1e-6 ? Math.Acos(Math.Clamp((from - mid) / half, -1, 1)) : 0;
+                    _stroking = true;
                 }
 
                 _phase = (_phase + 2 * Math.PI * CurrentHz * dt) % (2 * Math.PI);
                 Stroke(outputs, Flip(mid + half * Math.Cos(_phase), lo, hi), period, true);
-                Vibrate(outputs, _level, period);
                 break;
             }
 
             case LovenseEngine.Mode.Position:
+                _level = 0; _depth = 0; _stroking = false; _positioning = true;
                 if (frame.NewPosition)
                     Stroke(outputs, Flip(lo + (hi - lo) * frame.Position, lo, hi), frame.PositionDurationSec, false);
-                Vibrate(outputs, 0, period);
                 break;
 
             case LovenseEngine.Mode.PatternV2:
+                _level = 0; _depth = 0; _stroking = false; _positioning = true;
                 Stroke(outputs, Flip(lo + (hi - lo) * frame.Position, lo, hi), period, true);
-                Vibrate(outputs, 0, period);
                 break;
 
             default:
-                GoIdle(outputs);
+                _level = 0; _depth = 0;
+                StrokeIdle(outputs);
                 break;
         }
 
-        _lastMode = mode;
+        AxisOutputs(outputs, axisTargets, period);
         return outputs;
     }
 
-    private void GoIdle(List<Output> outputs)
+    /// <summary>Glides the stroke axis back to rest once, after it moved.</summary>
+    private void StrokeIdle(List<Output> outputs)
     {
-        if (_lastMode != LovenseEngine.Mode.Idle)
+        if (_stroking || _positioning)
             Stroke(outputs, Idle, 0.6, false);
-        Vibrate(outputs, 0, 0.1);
+        _stroking = false;
+        _positioning = false;
+    }
+
+    /// <summary>Extra axes follow their channel level; an axis that stops getting a level is set to 0 once.</summary>
+    private void AxisOutputs(List<Output> outputs, Dictionary<string, double> targets, double period)
+    {
+        foreach (var axis in _activeAxes.Where(a => !targets.ContainsKey(a) || targets[a] <= 0).ToList())
+        {
+            outputs.Add(new Output(axis, 0, 0.1, false));
+            _activeAxes.Remove(axis);
+            _axisLevels[axis] = 0;
+        }
+
+        foreach (var (axis, level) in targets)
+        {
+            if (level <= 0) { _axisLevels[axis] = 0; continue; }
+            outputs.Add(new Output(axis, level, period, true));
+            _activeAxes.Add(axis);
+            _axisLevels[axis] = level;
+        }
     }
 
     // Invert flips a value inside the usable window.
@@ -1166,14 +1511,6 @@ public sealed class LovenseMotion
         _lastSent = value;
         if (!string.IsNullOrEmpty(StrokeAxis))
             outputs.Add(new Output(StrokeAxis, value, durationSec, continuous));
-    }
-
-    private void Vibrate(List<Output> outputs, double level, double durationSec)
-    {
-        if (string.IsNullOrEmpty(VibrateAxis)) return;
-        if (level <= 0 && !_vibrateActive) return;
-        _vibrateActive = level > 0;
-        outputs.Add(new Output(VibrateAxis, Math.Clamp(level, 0, 1), durationSec, level > 0));
     }
 }
 

@@ -13,6 +13,11 @@
             <Setter Property="Margin" Value="0 2 20 2"/>
             <Setter Property="HorizontalAlignment" Value="Left"/>
         </Style>
+        <Style x:Key="Choice" TargetType="ComboBox" BasedOn="{StaticResource {x:Type ComboBox}}">
+            <Setter Property="Width" Value="110"/>
+            <Setter Property="Margin" Value="0 2 20 2"/>
+            <Setter Property="HorizontalAlignment" Value="Left"/>
+        </Style>
     </plugin:PluginViewBase.Resources>
 
     <plugin:PluginViewBase.ToolBarContent>
@@ -35,9 +40,11 @@
 
         <WrapPanel>
             <TextBlock Style="{StaticResource Label}" Text="HTTP port"/>
-            <TextBox Style="{StaticResource Field}" Text="{Binding HttpPort}"/>
+            <TextBox Style="{StaticResource Field}" Text="{Binding HttpPortText}" material:HintAssist.Hint="{Binding DefaultHttpPortHint}"
+                     ToolTip="Port the game connects to. Leave empty for the default (20010). 0 = HTTP off."/>
             <CheckBox IsChecked="{Binding HttpsEnabled}" Content="HTTPS port" VerticalAlignment="Center" Margin="0 0 10 0"/>
-            <TextBox Style="{StaticResource Field}" Text="{Binding HttpsPort}"/>
+            <TextBox Style="{StaticResource Field}" Text="{Binding HttpsPortText}" material:HintAssist.Hint="{Binding DefaultHttpsPortHint}"
+                     ToolTip="HTTPS port, for games that only talk HTTPS. Leave empty for the default (30010)."/>
             <CheckBox IsChecked="{Binding ListenOnLan}" Content="Allow games on other devices (LAN)" VerticalAlignment="Center"
                       ToolTip="Listen on all network interfaces, e.g. for a game running on another PC or a phone."/>
         </WrapPanel>
@@ -46,12 +53,34 @@
 
         <WrapPanel>
             <TextBlock Style="{StaticResource Label}" Text="Stroke axis"/>
-            <TextBox Style="{StaticResource Field}" Text="{Binding AxisName}" ToolTip="MFP axis to stroke, usually L0"/>
-            <TextBlock Style="{StaticResource Label}" Text="Vibration axis"/>
-            <TextBox Style="{StaticResource Field}" Text="{Binding VibrateAxisName}" ToolTip="Optional: axis that gets the raw intensity (e.g. V0). Empty = off."/>
+            <ComboBox Style="{StaticResource Choice}" Width="80" ItemsSource="{Binding StrokeAxisOptions}" SelectedItem="{Binding StrokeAxisChoice}"
+                      ToolTip="The one axis that moves (usually L0). Position commands go here directly; functions set to Stroke become strokes here: their intensity sets the speed, Depth sets the stroke length."/>
             <TextBlock Style="{StaticResource Label}" Text="Toy name sent to game"/>
             <TextBox Style="{StaticResource Field}" Width="100" Text="{Binding ToyName}" ToolTip="solace pro (default: stroker with position support) or lush (plain vibrator), nora, ... Some games choose commands by toy model."/>
         </WrapPanel>
+
+        <TextBlock TextWrapping="Wrap" Margin="0 8 0 2" Opacity="0.8">
+            Where each Lovense function goes. Stroke = speed of the stroke on the stroke axis (strongest one wins); Stroke length = Depth sets how long the strokes are.
+            An axis (V0, V1, ...) gets that function's intensity 0-100 % directly, e.g. Vibrate motor 1 → V0 and motor 2 → V1 for a two-motor toy like the Edge.
+        </TextBlock>
+        <ItemsControl ItemsSource="{Binding RouteRows}">
+            <ItemsControl.ItemsPanel>
+                <ItemsPanelTemplate>
+                    <WrapPanel/>
+                </ItemsPanelTemplate>
+            </ItemsControl.ItemsPanel>
+            <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                    <StackPanel Orientation="Horizontal" Width="250">
+                        <TextBlock Style="{StaticResource Label}" Text="{Binding Label}" Width="115"/>
+                        <ComboBox Style="{StaticResource Choice}" ItemsSource="{Binding Options}" SelectedItem="{Binding Target}"/>
+                    </StackPanel>
+                </DataTemplate>
+            </ItemsControl.ItemTemplate>
+        </ItemsControl>
+        <TextBlock Text="{Binding RoutingInfo}" TextWrapping="Wrap" Foreground="OrangeRed" Margin="0 2 0 0"/>
+
+        <Separator Margin="0 10"/>
 
         <WrapPanel>
             <TextBlock Style="{StaticResource Label}" Text="Speed at lowest intensity (strokes/s)"/>

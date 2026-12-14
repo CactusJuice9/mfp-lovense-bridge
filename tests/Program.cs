@@ -27,6 +27,11 @@ internal static class Program
         Run("Motion: idle return + vibrate axis", MotionIdle);
         Run("Motion: invert + user range", MotionInvert);
         Run("Motion: position mode passes positions through", MotionPosition);
+        Run("Engine: Vibrate1/Vibrate2 drive separate motors (Edge)", EngineMotors);
+        Run("Motion: routing - motors to V0/V1, thrusting strokes", MotionRouting);
+        Run("Motion: Depth sets stroke length, speed from Thrusting", MotionDepth);
+        Run("Motion: vibration only - stroke axis untouched", MotionVibrateOnly);
+        Run("Motion: channel routed to the stroke axis is ignored", MotionConflict);
         Run("HTTP: game-like requests over keep-alive", HttpRequests).Wait();
         Run("HTTP: chunked body, CORS preflight, legacy GET", HttpOddRequests).Wait();
         Run("HTTPS: self-signed TLS works for a lenient client", HttpsRequests).Wait();
@@ -35,6 +40,9 @@ internal static class Program
         Run("MFP's own plugin compiler accepts LovenseOSR.cs", MfpCompiler);
         Run("Panel: tells the user which IP and port to enter", ConnectInfoText);
         Run("Settings: old 'lush' default upgrades to 'solace pro' once", SettingsUpgrade);
+        Run("Settings: v3 - default ports cleared, vibration axis becomes routes", SettingsUpgradeV3);
+        Run("Panel: port box - empty = default, typed port kept, junk rejected", PortText);
+        Run("Settings: routes, stroke axis and ports survive save + load", SettingsRoundTrip);
         Run("Header: starts with the #:plugin line MFP 1.34.7 requires", PluginHeader);
 
         Console.WriteLine();
@@ -85,7 +93,7 @@ internal static class Program
     {
         var old = JObject.Parse("{\"ToyName\":\"lush\",\"HttpPort\":20010}");
         LovenseOSRPlugin.UpgradeSettings(old);
-        Check((string)old["ToyName"] == "solace pro" && (int)old["SettingsVersion"] == 2, "v1 lush -> solace pro: " + old);
+        Check((string)old["ToyName"] == "solace pro" && (int)old["SettingsVersion"] == 3, "v1 lush -> solace pro: " + old);
         var chosen = JObject.Parse("{\"ToyName\":\"lush\",\"SettingsVersion\":2}");
         LovenseOSRPlugin.UpgradeSettings(chosen);
         Check((string)chosen["ToyName"] == "lush", "v2 lush is the user's choice and must stay");
@@ -301,11 +309,12 @@ internal static class Program
 
     private static void MotionIdle()
     {
-        var m = new LovenseMotion { VibrateAxis = "V0", LevelSmoothingSec = 0.2, Idle = 0.5 };
+        var m = new LovenseMotion { Routes = Route(("Vibrate1", "V0")), LevelSmoothingSec = 0.2, Idle = 0.5 };
         var dt = 0.02;
         var outs = new List<LovenseMotion.Output>();
         for (var t = 0.0; t < 2; t += dt) outs.AddRange(m.Tick(Levels(1), dt, dt));
         Check(outs.Any(o => o.Axis == "V0" && o.Value > 0.9), "vibrate axis follows level");
+        Check(outs.Any(o => o.Axis == "L0"), "other functions still stroke");
         outs.Clear();
         for (var t = 0.0; t < 2; t += dt) outs.AddRange(m.Tick(Levels(0), dt, dt));
         Check(m.IsIdle, "idle after level drops to 0");
@@ -336,6 +345,152 @@ internal static class Program
         Near(o.Single().Value, 0.25, "value"); Near(o.Single().DurationSec, 0.1, "duration");
         o = m.Tick(new LovenseEngine.Frame { Mode = LovenseEngine.Mode.Position, Position = 0.25, NewPosition = false, StrokeHi = 1 }, 0.02, 0.02);
         Check(o.Count == 0, "no repeat sends between commands");
+    }
+
+    /// <summary>Default routes with some channels changed, e.g. Route(("Vibrate1", "V0")).</summary>
+    private static string[] Route(params (string Key, string Target)[] changes)
+    {
+        var r = Enumerable.Range(0, LovenseChannels.Count).Select(LovenseChannels.DefaultRoute).ToArray();
+        foreach (var (key, target) in changes)
+            r[Array.FindIndex(LovenseChannels.All, a => a.Key == key)] = target;
+        return r;
+    }
+
+    private static LovenseEngine.Frame Channels(params (int Channel, double Level)[] levels)
+    {
+        var c = new double[LovenseChannels.Count];
+        foreach (var (ch, l) in levels) c[ch] = l;
+        return new LovenseEngine.Frame { Mode = LovenseEngine.Mode.Levels, Level = c.Max(), Channels = c, StrokeLo = 0, StrokeHi = 1 };
+    }
+
+    private static void EngineMotors()
+    {
+        var (e, c, _) = NewEngine();
+        Cmd(e, "{\"command\":\"Function\",\"action\":\"Vibrate1:20,Vibrate2:5\",\"timeSec\":0,\"apiVer\":1}");
+        var f = e.Evaluate(c.Ms);
+        Near(f.Channels[LovenseChannels.Vibrate1], 1, "motor 1");
+        Near(f.Channels[LovenseChannels.Vibrate2], 0.25, "motor 2");
+        Near(f.Channels[LovenseChannels.Vibrate3], 0, "motor 3 not sent");
+        Cmd(e, "{\"command\":\"Function\",\"action\":\"Vibrate:10,Vibrate2:2\",\"timeSec\":0,\"apiVer\":1}");
+        f = e.Evaluate(c.Ms);
+        Near(f.Channels[LovenseChannels.Vibrate1], 0.5, "plain Vibrate drives motor 1");
+        Near(f.Channels[LovenseChannels.Vibrate2], 0.1, "Vibrate2 wins over Vibrate");
+        Cmd(e, "{\"command\":\"Function\",\"action\":\"Thrusting:20,Depth:3\",\"timeSec\":0,\"apiVer\":1}");
+        f = e.Evaluate(c.Ms);
+        Near(f.Channels[LovenseChannels.Thrusting], 1, "thrusting"); Near(f.Channels[LovenseChannels.Depth], 1, "depth 3/3");
+        Near(f.Channels[LovenseChannels.Vibrate1], 0, "stopPrevious cleared vibrate");
+        e.HandleLegacy("Vibrate2", new Dictionary<string, string> { ["v"] = "20" }, "test");
+        Near(e.Evaluate(c.Ms).Channels[LovenseChannels.Vibrate2], 1, "legacy /Vibrate2");
+    }
+
+    private static void MotionRouting()
+    {
+        var m = new LovenseMotion { Routes = Route(("Vibrate1", "V0"), ("Vibrate2", "V1")), LevelSmoothingSec = 0 };
+        var outs = m.Tick(Channels((LovenseChannels.Vibrate1, 0.8), (LovenseChannels.Vibrate2, 0.3), (LovenseChannels.Thrusting, 0.5)), 0.02, 0.02);
+        Near(outs.Single(o => o.Axis == "V0").Value, 0.8, "motor 1 -> V0");
+        Near(outs.Single(o => o.Axis == "V1").Value, 0.3, "motor 2 -> V1");
+        Check(outs.Any(o => o.Axis == "L0"), "thrusting strokes L0");
+        Near(m.Level, 0.5, "stroke speed from thrusting only (vibration not mixed in)");
+        // Default: motors 2/3 follow motor 1, so a plain Vibrate (all motors) only reaches V0, never the stroke.
+        var one = new LovenseMotion { Routes = Route(("Vibrate1", "V0")), LevelSmoothingSec = 0 };
+        var o1 = one.Tick(Channels((LovenseChannels.Vibrate1, 0.5), (LovenseChannels.Vibrate2, 0.5), (LovenseChannels.Vibrate3, 0.5)), 0.02, 0.02);
+        Check(o1.Count == 1 && o1[0].Axis == "V0", "plain Vibrate -> V0 only: " + string.Join(",", o1.Select(o => o.Axis)));
+        // Two channels on one axis: the stronger wins.
+        var both = new LovenseMotion { Routes = Route(("Vibrate1", "V0"), ("Rotate", "V0")), LevelSmoothingSec = 0 };
+        Near(both.Tick(Channels((LovenseChannels.Vibrate1, 0.2), (LovenseChannels.Rotate, 0.6)), 0.02, 0.02).Single(o => o.Axis == "V0").Value, 0.6, "max on shared axis");
+        // Off = nothing.
+        var off = new LovenseMotion { Routes = Route(("Vibrate1", "Off")), LevelSmoothingSec = 0 };
+        Check(off.Tick(Channels((LovenseChannels.Vibrate1, 1)), 0.02, 0.02).Count == 0, "Off sends nothing");
+        Check(off.IsIdle, "Off stays idle");
+    }
+
+    private static void MotionDepth()
+    {
+        LovenseMotion M() => new() { LevelSmoothingSec = 0, MinStroke = 0.3, ScaleStroke = true };
+        double Amp(double thrust, double depth)
+        {
+            var m = M();
+            var s = Simulate(m, _ => Channels((LovenseChannels.Thrusting, thrust), (LovenseChannels.Depth, depth)), 4);
+            return s.Max(x => x.v) - s.Min(x => x.v);
+        }
+        Check(Amp(1, 1 / 3.0) is > 0.5 and < 0.6, $"depth 1/3 at full speed -> short stroke, got {Amp(1, 1 / 3.0):0.00}");
+        Check(Amp(0.1, 1) > 0.97, $"depth 3/3 at low speed -> full stroke, got {Amp(0.1, 1):0.00}");
+        var fast = CountTopCrossings(Simulate(M(), _ => Channels((LovenseChannels.Thrusting, 1), (LovenseChannels.Depth, 0.34)), 10), 0.5 + 0.2);
+        Check(fast is >= 24 and <= 26, $"speed still from thrusting (~25 strokes), got {fast}");
+        var depthOnly = M();
+        Simulate(depthOnly, _ => Channels((LovenseChannels.Depth, 1)), 1);
+        Near(depthOnly.Level, 1, "Depth alone still strokes");
+    }
+
+    private static void MotionVibrateOnly()
+    {
+        var m = new LovenseMotion { Routes = Route(("Vibrate1", "V0")), LevelSmoothingSec = 0 };
+        var dt = 0.02;
+        var outs = new List<LovenseMotion.Output>();
+        for (var t = 0.0; t < 1; t += dt) outs.AddRange(m.Tick(Channels((LovenseChannels.Vibrate1, 0.5)), dt, dt));
+        Check(outs.All(o => o.Axis == "V0"), "only V0 gets values: " + string.Join(",", outs.Select(o => o.Axis).Distinct()));
+        Check(!m.IsIdle, "busy while vibrating");
+        outs = m.Tick(new LovenseEngine.Frame { Mode = LovenseEngine.Mode.Idle }, dt, dt);
+        Check(outs.Count == 1 && outs[0].Axis == "V0" && outs[0].Value == 0, "V0 back to 0, L0 not touched");
+        Check(m.IsIdle, "idle after stop");
+        // Position commands still go to the stroke axis, vibration axes go to 0.
+        m.Tick(Channels((LovenseChannels.Vibrate1, 0.5)), dt, dt);
+        outs = m.Tick(new LovenseEngine.Frame { Mode = LovenseEngine.Mode.Position, Position = 0.7, NewPosition = true, PositionDurationSec = 0.1, StrokeHi = 1 }, dt, dt);
+        Check(outs.Any(o => o.Axis == "L0" && Math.Abs(o.Value - 0.7) < 1e-9) && outs.Any(o => o.Axis == "V0" && o.Value == 0), "position -> L0, V0 off");
+    }
+
+    private static void MotionConflict()
+    {
+        var m = new LovenseMotion { Routes = Route(("Vibrate1", "L0")), LevelSmoothingSec = 0, ScaleStroke = false };
+        Check(m.IsConflict(LovenseChannels.Vibrate1), "conflict detected");
+        var s = Simulate(m, _ => Channels((LovenseChannels.Vibrate1, 1), (LovenseChannels.Thrusting, 1)), 2);
+        Check(s.Min(x => x.v) < 0.05 && s.Max(x => x.v) > 0.95, "L0 keeps stroking, not overwritten by the level");
+    }
+
+    private static void SettingsUpgradeV3()
+    {
+        var old = JObject.Parse("{\"SettingsVersion\":2,\"HttpPort\":20010,\"HttpsPort\":30011,\"VibrateAxisName\":\"V0\"}");
+        LovenseOSRPlugin.UpgradeSettings(old);
+        Check(old["HttpPort"] == null, "default HTTP port cleared: " + old);
+        Check((int)old["HttpsPort"] == 30011, "user's HTTPS port kept");
+        Check((string)old["Routes"]["Vibrate1"] == "V0" && old["VibrateAxisName"] == null, "vibration axis -> routes: " + old);
+        var mine = JObject.Parse("{\"SettingsVersion\":3,\"HttpPort\":20010}");
+        LovenseOSRPlugin.UpgradeSettings(mine);
+        Check((int)mine["HttpPort"] == 20010, "a v3 port is the user's choice");
+    }
+
+    private static void PortText()
+    {
+        Check(LovenseOSRPlugin.TryParsePort("", out var p) && p == null, "empty = default");
+        Check(LovenseOSRPlugin.TryParsePort(" 20011 ", out p) && p == 20011, "typed port");
+        Check(LovenseOSRPlugin.TryParsePort("0", out p) && p == 0, "0 = off");
+        Check(!LovenseOSRPlugin.TryParsePort("abc", out _) && !LovenseOSRPlugin.TryParsePort("70000", out _) && !LovenseOSRPlugin.TryParsePort("-5", out _), "junk rejected");
+    }
+
+    private static void SettingsRoundTrip()
+    {
+        var a = new LovenseOSRPlugin();
+        a.RouteRows[LovenseChannels.Vibrate1].Target = "V0";
+        a.RouteRows[LovenseChannels.Vibrate2].Target = "V1";
+        a.StrokeAxisChoice = "L1";
+        a.HttpPortText = "20011";
+        var json = JObject.FromObject(a);
+        Check((string)json["Routes"]["Vibrate2"] == "V1" && (string)json["AxisName"] == "L1" && (int)json["HttpPort"] == 20011 && json["HttpsPort"].Type == JTokenType.Null, "saved: " + json);
+
+        var b = new LovenseOSRPlugin();
+        JsonConvert.PopulateObject(json.ToString(), b);
+        Check(b.RouteRows[LovenseChannels.Vibrate1].Target == "V0" && b.RouteRows[LovenseChannels.Vibrate2].Target == "V1", "routes loaded");
+        Check(b.RouteRows[LovenseChannels.Thrusting].Target == "Stroke" && b.RouteRows[LovenseChannels.Depth].Target == "Stroke length", "defaults kept");
+        Check(b.StrokeAxisChoice == "L1" && b.EffectiveHttpPort == 20011 && b.EffectiveHttpsPort == 30010 && b.HttpsPortText == "", "axis + ports loaded");
+
+        var c = new LovenseOSRPlugin();
+        JsonConvert.PopulateObject("{\"Routes\":{\"Rotate\":\"R9\",\"Pump\":\"Stroke length\"},\"AxisName\":\"\"}", c);
+        Check(c.RouteRows[LovenseChannels.Rotate].Options.Contains("R9") && c.RouteRows[LovenseChannels.Rotate].Target == "R9", "unknown saved axis stays selectable");
+        Check(c.RouteRows[LovenseChannels.Pump].Target == "Stroke", "Stroke length only for Depth");
+        Check(c.RouteRows[LovenseChannels.Vibrate2].Target == "Like motor 1" && !c.RouteRows[LovenseChannels.Vibrate1].Options.Contains("Like motor 1"), "motor 2 defaults to motor 1's route");
+        Check(c.StrokeAxisChoice == "Off" && c.RoutingInfo.Contains("No stroke axis"), "no stroke axis warning: " + c.RoutingInfo);
+        c.AxisName = "R9";
+        Check(c.RoutingInfo.Contains("Rotate -> R9 is ignored"), "conflict warning: " + c.RoutingInfo);
     }
 
     // ------------------------------------------------------------------ http
