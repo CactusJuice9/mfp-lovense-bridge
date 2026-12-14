@@ -88,7 +88,7 @@ Lovense games send two kinds of motion, and the plugin keeps them apart:
 * **Everything else** can go to any axis: pick an axis (`V0`, `V1`, `R0`, …) in a function's dropdown
   and that axis gets the function's intensity as 0–100 %. Several functions on one axis: the strongest wins.
 
-Hover the (i) next to *Stroker axis* for a summary, and hover a function for what it does.
+Hover the (i) next to *Stroker axis* for a summary (the (i) next to *Server* covers ports and the axis takeover).
 
 | Dropdown value | Meaning |
 |---|---|

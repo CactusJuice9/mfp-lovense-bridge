@@ -1,6 +1,6 @@
 #:plugin
 #:name LovenseOSR
-#:version 1.4.0
+#:version 1.4.1
 #:author CactusJuice
 #:url https://github.com/CactusJuice9/mfp-lovense-bridge
 #:description Lets games with Lovense integration drive MFP axes (OSR / T-code) by pretending to be Lovense Remote's Game Mode API.
@@ -181,7 +181,6 @@ public class LovenseOSRPlugin : PluginBase
     /// <summary>Position / PatternV2: positions, so they move an axis directly (no stroking). By default
     /// the stroker axis; can be any other axis, or Off.</summary>
     public LovenseRouteRow PositionRow => _positionRow ??= new LovenseRouteRow(-1, "Position",
-        "Position / PatternV2 0-100 (stroker games, Solace Pro): a position, sent straight to this axis.",
         PositionOptions(_axisNames, _axisName), _axisName, LovenseChannels.StrokerAxis, OnPositionChanged) { Shown = LovenseToys.Find(_toy).Position };
     private LovenseRouteRow _positionRow;
     private volatile string _positionTarget = LovenseChannels.StrokerAxis;
@@ -322,7 +321,7 @@ public class LovenseOSRPlugin : PluginBase
     private List<LovenseRouteRow> CreateRouteRows()
     {
         _routeRows = Enumerable.Range(0, LovenseChannels.Count)
-            .Select(c => new LovenseRouteRow(c, LovenseChannels.All[c].Label, LovenseChannels.All[c].Hint, RouteOptions(c, _axisNames, _axisName), _axisName, LovenseChannels.DefaultRoute(c), OnRouteChanged))
+            .Select(c => new LovenseRouteRow(c, LovenseChannels.All[c].Label, RouteOptions(c, _axisNames, _axisName), _axisName, LovenseChannels.DefaultRoute(c), OnRouteChanged))
             .ToList();
         OnRouteChanged();
         return _routeRows;
@@ -901,11 +900,10 @@ public sealed class LovenseRouteRow : PropertyChangedBase
     private string _strokeAxis;
     private List<string> _wanted = [];
 
-    public LovenseRouteRow(int channel, string label, string toolTip, List<string> options, string strokeAxis, string target, Action changed)
+    public LovenseRouteRow(int channel, string label, List<string> options, string strokeAxis, string target, Action changed)
     {
         Channel = channel;
         _label = label;
-        ToolTip = toolTip;
         _target = target;
         _changed = changed;
         SetOptions(options, strokeAxis);
@@ -921,7 +919,6 @@ public sealed class LovenseRouteRow : PropertyChangedBase
     public bool Shown { get => _shown; set { if (SetAndNotify(ref _shown, value)) NotifyOfPropertyChange(nameof(RowVisibility)); } }
     public System.Windows.Visibility RowVisibility => _shown ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed;
 
-    public string ToolTip { get; }
 
     /// <summary>What the game sends on this function right now, 0..1 (the bar under it). Only changes
     /// of at least 0.5 % notify, so an idle panel costs nothing.</summary>
@@ -1525,19 +1522,19 @@ public static class LovenseChannels
     public const int Vibrate1 = 0, Vibrate2 = 1, Vibrate3 = 2, Rotate = 3, Thrusting = 4, Oscillate = 5,
                      Pump = 6, Suction = 7, Fingering = 8, Depth = 9, Count = 10;
 
-    /// <summary>Settings key, panel label and hover text of every channel, in index order.</summary>
-    public static readonly (string Key, string Label, string Hint)[] All =
+    /// <summary>Settings key and panel label of every channel, in index order.</summary>
+    public static readonly (string Key, string Label)[] All =
     [
-        ("Vibrate1", "Vibrate 1", "Vibrate 0-20. A plain Vibrate command drives every motor; Vibrate1 only the first."),
-        ("Vibrate2", "Vibrate 2", "Vibrate2 0-20: the second motor (Edge, Dolce, Gemini). Without its own command it follows Vibrate."),
-        ("Vibrate3", "Vibrate 3", "Vibrate3 0-20: the third motor (Lapis). Without its own command it follows Vibrate."),
-        ("Rotate", "Rotate", "Rotate 0-20: how fast the head spins (Nora, Ridge). A speed, not an angle."),
-        ("Thrusting", "Thrusting", "Thrusting 0-20: thrusting speed (Solace, Gravity)."),
-        ("Oscillate", "Oscillate", "Oscillate 0-20: tapping / oscillating strength (Osci)."),
-        ("Pump", "Pump", "Pump 0-3: air pump contraction (Max). 3 = full."),
-        ("Suction", "Suction", "Suction 0-20: suction strength (Tenera)."),
-        ("Fingering", "Fingering", "Fingering 0-20: come-hither motion (Flexer)."),
-        ("Depth", "Depth", "Depth 0-3: how deep the strokes go (Solace). 3 = full."),
+        ("Vibrate1", "Vibrate 1"),
+        ("Vibrate2", "Vibrate 2"),
+        ("Vibrate3", "Vibrate 3"),
+        ("Rotate", "Rotate"),
+        ("Thrusting", "Thrusting"),
+        ("Oscillate", "Oscillate"),
+        ("Pump", "Pump"),
+        ("Suction", "Suction"),
+        ("Fingering", "Fingering"),
+        ("Depth", "Depth"),
     ];
 
     /// <summary>Panel label for the selected toy: plain "Vibrate" when it has one motor.</summary>
