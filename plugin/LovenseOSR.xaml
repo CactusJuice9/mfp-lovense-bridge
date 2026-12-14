@@ -54,14 +54,14 @@
         <WrapPanel>
             <TextBlock Style="{StaticResource Label}" Text="Stroke axis"/>
             <ComboBox Style="{StaticResource Choice}" Width="80" ItemsSource="{Binding StrokeAxisOptions}" SelectedItem="{Binding StrokeAxisChoice}"
-                      ToolTip="The one axis that moves (usually L0). Position commands go here directly; functions set to Stroke become strokes here: their intensity sets the speed, Depth sets the stroke length."/>
+                      ToolTip="The one axis that moves (usually L0). Position commands go here directly; functions set to Speed become strokes here: their intensity sets the speed, Depth sets the stroke length."/>
             <TextBlock Style="{StaticResource Label}" Text="Toy name sent to game"/>
-            <TextBox Style="{StaticResource Field}" Width="100" Text="{Binding ToyName}" ToolTip="solace pro (default: stroker with position support) or lush (plain vibrator), nora, ... Some games choose commands by toy model."/>
+            <TextBox Style="{StaticResource Field}" Width="100" Text="{Binding ToyNameText}" ToolTip="solace pro (default: stroker with position support) or lush (plain vibrator), nora, ... Some games choose commands by toy model."/>
         </WrapPanel>
 
         <TextBlock TextWrapping="Wrap" Margin="0 8 0 2" Opacity="0.8">
-            Where each Lovense function goes. Stroke = speed of the stroke on the stroke axis (strongest one wins); Stroke length = Depth sets how long the strokes are.
-            An axis (V0, V1, ...) gets that function's intensity 0-100 % directly, e.g. Vibrate motor 1 → V0 and motor 2 → V1 for a two-motor toy like the Edge.
+            Where each Lovense function goes. "Speed → (stroke axis)": the intensity sets how fast the stroke axis strokes (strongest one wins). "Depth → (stroke axis)": Depth sets how long the strokes are.
+            An axis name (V0, V1, ...): that axis follows the function's intensity 0-100 % directly, e.g. Vibrate motor 1 → V0 and motor 2 → V1 for a two-motor toy like the Edge.
         </TextBlock>
         <ItemsControl ItemsSource="{Binding RouteRows}">
             <ItemsControl.ItemsPanel>
@@ -71,9 +71,17 @@
             </ItemsControl.ItemsPanel>
             <ItemsControl.ItemTemplate>
                 <DataTemplate>
-                    <StackPanel Orientation="Horizontal" Width="250">
+                    <StackPanel Orientation="Horizontal" Width="260">
                         <TextBlock Style="{StaticResource Label}" Text="{Binding Label}" Width="115"/>
-                        <ComboBox Style="{StaticResource Choice}" ItemsSource="{Binding Options}" SelectedItem="{Binding Target}"/>
+                        <ComboBox Style="{StaticResource Choice}" Width="125" ItemsSource="{Binding Choices}"
+                                  SelectedValuePath="Value" SelectedValue="{Binding Target}">
+                            <ComboBox.ItemTemplate>
+                                <!-- live binding, so "Speed → L0" follows a change of the stroke axis -->
+                                <DataTemplate>
+                                    <TextBlock Text="{Binding Display}"/>
+                                </DataTemplate>
+                            </ComboBox.ItemTemplate>
+                        </ComboBox>
                     </StackPanel>
                 </DataTemplate>
             </ItemsControl.ItemTemplate>
@@ -84,32 +92,32 @@
 
         <WrapPanel>
             <TextBlock Style="{StaticResource Label}" Text="Speed at lowest intensity (strokes/s)"/>
-            <TextBox Style="{StaticResource Field}" Text="{Binding MinSpeedHz}"/>
+            <TextBox Style="{StaticResource Field}" Text="{Binding Fields[MinSpeedHz]}"/>
             <TextBlock Style="{StaticResource Label}" Text="at full intensity"/>
-            <TextBox Style="{StaticResource Field}" Text="{Binding MaxSpeedHz}"/>
+            <TextBox Style="{StaticResource Field}" Text="{Binding Fields[MaxSpeedHz]}"/>
             <TextBlock Style="{StaticResource Label}" Text="Smoothing (s)"/>
-            <TextBox Style="{StaticResource Field}" Text="{Binding LevelSmoothingSec}" ToolTip="How quickly the speed follows intensity changes"/>
+            <TextBox Style="{StaticResource Field}" Text="{Binding Fields[LevelSmoothingSec]}" ToolTip="How quickly the speed follows intensity changes"/>
         </WrapPanel>
 
         <WrapPanel>
             <TextBlock Style="{StaticResource Label}" Text="Range min %"/>
-            <TextBox Style="{StaticResource Field}" Text="{Binding RangeMinPercent}"/>
+            <TextBox Style="{StaticResource Field}" Text="{Binding Fields[RangeMinPercent]}"/>
             <TextBlock Style="{StaticResource Label}" Text="max %"/>
-            <TextBox Style="{StaticResource Field}" Text="{Binding RangeMaxPercent}"/>
+            <TextBox Style="{StaticResource Field}" Text="{Binding Fields[RangeMaxPercent]}"/>
             <CheckBox IsChecked="{Binding ScaleStroke}" Content="Stroke length grows with intensity, from" VerticalAlignment="Center" Margin="0 0 10 0"/>
-            <TextBox Style="{StaticResource Field}" Text="{Binding MinStrokePercent}" ToolTip="Stroke length at the lowest intensity, % of the range"/>
+            <TextBox Style="{StaticResource Field}" Text="{Binding Fields[MinStrokePercent]}" ToolTip="Stroke length at the lowest intensity, % of the range"/>
         </WrapPanel>
 
         <WrapPanel>
             <TextBlock Style="{StaticResource Label}" Text="Rest position %"/>
-            <TextBox Style="{StaticResource Field}" Text="{Binding IdlePercent}"/>
+            <TextBox Style="{StaticResource Field}" Text="{Binding Fields[IdlePercent]}"/>
             <CheckBox IsChecked="{Binding Invert}" Content="Invert" VerticalAlignment="Center" Margin="0 0 20 0"/>
             <CheckBox IsChecked="{Binding TakeControl}" Content="Take over axis while game plays" VerticalAlignment="Center" Margin="0 0 20 0"
                       ToolTip="While the game sends commands, turn off the axis's MFP motion provider, script and auto-home (MFP ignores or overrides the game otherwise). Restored when the game goes idle."/>
             <TextBlock Style="{StaticResource Label}" Text="Safety stop after (s, 0 = off)"/>
-            <TextBox Style="{StaticResource Field}" Text="{Binding SafetyTimeoutSec}" ToolTip="Stop if the game sends nothing for this long"/>
+            <TextBox Style="{StaticResource Field}" Text="{Binding Fields[SafetyTimeoutSec]}" ToolTip="Stop if the game sends nothing for this long"/>
             <TextBlock Style="{StaticResource Label}" Text="Update rate (Hz)"/>
-            <TextBox Style="{StaticResource Field}" Text="{Binding UpdateRate}"/>
+            <TextBox Style="{StaticResource Field}" Text="{Binding Fields[UpdateRate]}"/>
         </WrapPanel>
 
         <StackPanel Orientation="Horizontal" Margin="0 10">

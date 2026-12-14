@@ -58,17 +58,18 @@ by **CactusJuice** · [MIT license](LICENSE) · <https://github.com/CactusJuice9
 
 Lovense games send two kinds of motion, and the plugin keeps them apart:
 
-* **Movement** goes to the one **Stroke axis** (dropdown, usually `L0`). `Position` and `PatternV2`
-  move it directly. Functions routed to **Stroke** become strokes on it: their intensity sets the
-  speed, and `Depth` (routed to **Stroke length**) sets how long the strokes are. Speed and depth
-  therefore always end up on the same axis, and only one axis strokes at a time.
+* **Movement** goes to the one **Stroke axis** (dropdown: `L0`, `L1`, … whatever you pick).
+  `Position` and `PatternV2` move it directly. Functions set to **Speed → L0** become strokes on it:
+  their intensity sets the speed, and `Depth` (set to **Depth → L0**) sets how long the strokes are.
+  Speed and depth therefore always end up on the same axis, and only one axis strokes at a time.
+  The labels follow the stroke axis: pick `L1` and they read *Speed → L1* / *Depth → L1*.
 * **Everything else** can go to any axis: pick an axis (`V0`, `V1`, `R0`, …) in a function's dropdown
   and that axis gets the function's intensity as 0–100 %. Several functions on one axis: the strongest wins.
 
 | Dropdown value | Meaning |
 |---|---|
-| Stroke | Intensity = stroke speed on the stroke axis (default for every function) |
-| Stroke length | `Depth` only (its default): sets the stroke length; alone it also strokes |
+| Speed → (stroke axis) | Intensity = stroke speed on the stroke axis (default for every function) |
+| Depth → (stroke axis) | `Depth` only (its default): sets the stroke length; alone it also strokes |
 | Like motor 1 | Vibrate motor 2 / 3 only (their default): goes wherever motor 1 goes |
 | Off | Ignored |
 | an axis name | That axis follows the intensity (0–20 → 0–100 %) |
@@ -81,8 +82,12 @@ motor each. Examples:
   two-motor model to the game if it only sends `Vibrate1`/`Vibrate2` to such toys (toy name `edge`).
 * **Twist from Rotate:** Rotate → `R0` (the intensity becomes the twist position).
 
-A function routed to the stroke axis itself is ignored (the stroke owns that axis); the panel shows a
-warning. The dropdowns list the axes of the device selected in MFP.
+The stroke axis is not offered again in the functions' dropdowns: sending a function to it *is*
+"Speed → that axis". If you make an axis the stroke axis while a function already points at it, that
+function switches to *Speed → axis*. The dropdowns list the axes of the device selected in MFP.
+
+Number boxes accept `0.5` or `0,5`. An empty or unreadable entry is dropped, and a value outside the
+allowed range is clamped; either way the box shows the value actually in use once you leave it.
 
 ## Taking over the axis
 
@@ -102,7 +107,7 @@ first second after a takeover is softer than the rest — that is MFP's safety b
 | HTTP port / HTTPS port | *(empty)* = 20010 / 30010 | What you type into the game. Empty box = default (shown greyed out); a port you type is saved. HTTP `0` = off |
 | Allow games on other devices (LAN) | off | Listen on all interfaces (game on another PC / phone; use this PC's IP) |
 | Stroke axis | `L0` | The axis that strokes / follows positions (dropdown) |
-| Function routing | everything strokes, Depth = stroke length | See *Routing* above. A *Vibration axis* from older versions becomes "Vibrate / motor 1 → that axis" |
+| Function routing | everything Speed → L0, Depth → L0 (stroke length) | See *Routing* above. A *Vibration axis* from older versions becomes "Vibrate / motor 1 → that axis" |
 | Toy name sent to game | `solace pro` | Some games pick commands by toy model. `solace pro` (Lovense's SDK: Thrusting + Position) lets position-capable games stream positions; use `lush` if a game only accepts vibrators |
 | Speed at lowest / full intensity | 0.5 / 2.5 strokes/s | |
 | Smoothing | 0.3 s | How fast speed follows intensity changes |

@@ -441,10 +441,15 @@ internal static class Program
 
     private static void MotionConflict()
     {
-        var m = new LovenseMotion { Routes = Route(("Vibrate1", "L0")), LevelSmoothingSec = 0, ScaleStroke = false };
-        Check(m.IsConflict(LovenseChannels.Vibrate1), "conflict detected");
-        var s = Simulate(m, _ => Channels((LovenseChannels.Vibrate1, 1), (LovenseChannels.Thrusting, 1)), 2);
-        Check(s.Min(x => x.v) < 0.05 && s.Max(x => x.v) > 0.95, "L0 keeps stroking, not overwritten by the level");
+        // Sending a function to the stroke axis by name = "Speed → that axis": it strokes, at its intensity.
+        var m = new LovenseMotion { StrokeAxis = "L1", Routes = Route(("Vibrate1", "L1"), ("Thrusting", "Off")), LevelSmoothingSec = 0, ScaleStroke = false };
+        Check(m.IsStrokeAxisRoute(LovenseChannels.Vibrate1), "route to the stroke axis recognised");
+        var outs = new List<LovenseMotion.Output>();
+        for (var t = 0.0; t < 2; t += 0.02) outs.AddRange(m.Tick(Channels((LovenseChannels.Vibrate1, 0.5)), 0.02, 0.02));
+        Check(outs.All(o => o.Axis == "L1"), "only L1 used");
+        Near(m.Level, 0.5, "stroke speed from the function");
+        var v = outs.Select(o => o.Value).ToList();
+        Check(v.Min() < 0.05 && v.Max() > 0.95, "L1 strokes, not held at the level");
     }
 
     private static void SettingsUpgradeV3()
@@ -483,6 +488,17 @@ internal static class Program
         Check(b.RouteRows[LovenseChannels.Thrusting].Target == "Stroke" && b.RouteRows[LovenseChannels.Depth].Target == "Stroke length", "defaults kept");
         Check(b.StrokeAxisChoice == "L1" && b.EffectiveHttpPort == 20011 && b.EffectiveHttpsPort == 30010 && b.HttpsPortText == "", "axis + ports loaded");
 
+        // Text boxes: junk is dropped, clamps show, "0,5" works, empty toy name = default.
+        var f = new LovenseOSRPlugin();
+        f.Fields["MinSpeedHz"] = "0,8"; Near(f.MinSpeedHz, 0.8, "comma decimal");
+        f.Fields["MinSpeedHz"] = "abc"; Near(f.MinSpeedHz, 0.8, "junk ignored");
+        Check(f.Fields["MinSpeedHz"] == "0.8", "box shows the kept value: " + f.Fields["MinSpeedHz"]);
+        f.Fields["IdlePercent"] = "500"; Check(f.IdlePercent == 100 && f.Fields["IdlePercent"] == "100", "clamped and shown clamped");
+        f.Fields["UpdateRate"] = ""; Check(f.UpdateRate == 50, "empty ignored");
+        f.Fields["RangeMaxPercent"] = "79.6"; Check(f.RangeMaxPercent == 80, "int rounds");
+        f.ToyNameText = "  "; Check(f.ToyNameText == "solace pro", "empty toy name -> default");
+        f.HttpPortText = "abc"; Check(f.HttpPortText == "" && f.EffectiveHttpPort == 20010, "junk port ignored");
+
         var c = new LovenseOSRPlugin();
         JsonConvert.PopulateObject("{\"Routes\":{\"Rotate\":\"R9\",\"Pump\":\"Stroke length\"},\"AxisName\":\"\"}", c);
         Check(c.RouteRows[LovenseChannels.Rotate].Options.Contains("R9") && c.RouteRows[LovenseChannels.Rotate].Target == "R9", "unknown saved axis stays selectable");
@@ -490,7 +506,29 @@ internal static class Program
         Check(c.RouteRows[LovenseChannels.Vibrate2].Target == "Like motor 1" && !c.RouteRows[LovenseChannels.Vibrate1].Options.Contains("Like motor 1"), "motor 2 defaults to motor 1's route");
         Check(c.StrokeAxisChoice == "Off" && c.RoutingInfo.Contains("No stroke axis"), "no stroke axis warning: " + c.RoutingInfo);
         c.AxisName = "R9";
-        Check(c.RoutingInfo.Contains("Rotate -> R9 is ignored"), "conflict warning: " + c.RoutingInfo);
+        Check(c.RouteRows[LovenseChannels.Rotate].Target == "Stroke" && string.IsNullOrEmpty(c.RoutingInfo), "a function on the new stroke axis becomes Speed → R9: " + c.RoutingInfo);
+
+        // Labels: "Stroke" shows as "Speed → <stroke axis>", and the stroke axis is not offered per function.
+        var d = new LovenseOSRPlugin();
+        string Shown(LovenseRouteRow r) => r.Choices.Single(o => o.Value == r.Target).Display;
+        Check(Shown(d.RouteRows[LovenseChannels.Thrusting]) == "Speed → L0", "speed label: " + Shown(d.RouteRows[LovenseChannels.Thrusting]));
+        Check(Shown(d.RouteRows[LovenseChannels.Depth]) == "Depth → L0", "depth label");
+        Check(!d.RouteRows[LovenseChannels.Rotate].Options.Contains("L0") && d.RouteRows[LovenseChannels.Rotate].Options.Contains("L1"), "stroke axis left out of the function lists");
+        d.StrokeAxisChoice = "L1";
+        Check(Shown(d.RouteRows[LovenseChannels.Thrusting]) == "Speed → L1", "label follows the stroke axis");
+        Check(d.RouteRows[LovenseChannels.Rotate].Options.Contains("L0") && !d.RouteRows[LovenseChannels.Rotate].Options.Contains("L1"), "lists follow the stroke axis");
+        d.StrokeAxisChoice = null;
+        Check(d.AxisName == "L1", "a null from the ComboBox does not clear the stroke axis");
+        var choicesBefore = d.RouteRows[LovenseChannels.Rotate].Choices;
+        var selectedBefore = choicesBefore.Single(o => o.Value == "Stroke");
+        d.StrokeAxisChoice = "L2";
+        Check(ReferenceEquals(choicesBefore, d.RouteRows[LovenseChannels.Rotate].Choices) && choicesBefore.Contains(selectedBefore), "dropdown items updated in place (selection survives)");
+        var strokeList = d.StrokeAxisOptions;
+        d.RouteRows[LovenseChannels.Rotate].Target = "V0";
+        d.StrokeAxisChoice = "V0";
+        Check(d.RouteRows[LovenseChannels.Rotate].Target == "Stroke" && ReferenceEquals(strokeList, d.StrokeAxisOptions), "picking V0 as stroke axis turns Rotate → V0 into Speed → V0");
+        d.StrokeAxisChoice = "Off";
+        Check(Shown(d.RouteRows[LovenseChannels.Thrusting]) == "Speed → (no stroke axis)", "no stroke axis label");
     }
 
     // ------------------------------------------------------------------ http

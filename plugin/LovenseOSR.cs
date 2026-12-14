@@ -77,8 +77,22 @@ public class LovenseOSRPlugin : PluginBase
     public int EffectiveHttpPort => _httpPort ?? DefaultHttpPort;
     public int EffectiveHttpsPort => _httpsPort ?? DefaultHttpsPort;
     /// <summary>Panel text boxes: empty = default port (the box then shows it greyed out).</summary>
-    public string HttpPortText { get => _httpPort?.ToString() ?? ""; set { if (TryParsePort(value, out var p)) HttpPort = p; else NotifyOfPropertyChange(); } }
-    public string HttpsPortText { get => _httpsPort?.ToString() ?? ""; set { if (TryParsePort(value, out var p)) HttpsPort = p; else NotifyOfPropertyChange(); } }
+    public string HttpPortText { get => _httpPort?.ToString() ?? ""; set { if (TryParsePort(value, out var p)) HttpPort = p; Echo(); } }
+    public string HttpsPortText { get => _httpsPort?.ToString() ?? ""; set { if (TryParsePort(value, out var p)) HttpsPort = p; Echo(); } }
+
+    /// <summary>
+    /// After a text box writes a value, show what was actually kept (clamped number, rejected junk,
+    /// trimmed text). WPF ignores a change notification raised while it is writing, so it is posted.
+    /// </summary>
+    private void Echo([System.Runtime.CompilerServices.CallerMemberName] string property = null)
+        => Execute.PostToUIThread(() => NotifyOfPropertyChange(property));
+
+    /// <summary>Text boxes for the number settings: {Binding Fields[MinSpeedHz]}.</summary>
+    public LovenseNumberFields Fields => _fields ??= new LovenseNumberFields(this);
+    private LovenseNumberFields _fields;
+
+    /// <summary>Toy name box: empty = the default, shown again once the box is left.</summary>
+    public string ToyNameText { get => _toyName; set { ToyName = value; Echo(); } }
     public string DefaultHttpPortHint => DefaultHttpPort.ToString();
     public string DefaultHttpsPortHint => DefaultHttpsPort.ToString();
 
@@ -103,6 +117,11 @@ public class LovenseOSRPlugin : PluginBase
             if (!SetAndNotify(ref _axisName, (value ?? "").Trim())) return;
             EnsureAxisOption(_axisName);
             NotifyOfPropertyChange(nameof(StrokeAxisChoice));
+            // A function already sent to this axis now means the same as "Speed → <axis>".
+            if (_routeRows != null && _axisName.Length > 0)
+                foreach (var row in _routeRows.Where(r => r.Target.Equals(_axisName, StringComparison.OrdinalIgnoreCase)))
+                    row.Target = LovenseChannels.Stroke;
+            RefreshRouteOptions(); // "Speed → L0" labels name the stroke axis, and it leaves the function lists
             UpdateRoutingInfo();
         }
     }
@@ -111,12 +130,13 @@ public class LovenseOSRPlugin : PluginBase
     public string StrokeAxisChoice
     {
         get => string.IsNullOrEmpty(_axisName) ? LovenseChannels.Off : _axisName;
-        set => AxisName = value == null || value == LovenseChannels.Off ? "" : value;
+        set { if (value != null) AxisName = value == LovenseChannels.Off ? "" : value; } // null: the ComboBox is swapping its list
     }
 
     private List<string> _axisNames = DefaultAxisNames();
-    private List<string> _strokeAxisOptions;
-    public List<string> StrokeAxisOptions { get => _strokeAxisOptions ??= [LovenseChannels.Off, .. _axisNames]; private set => SetAndNotify(ref _strokeAxisOptions, value); }
+    /// <summary>Stroke axis dropdown items. Updated in place (a ComboBox whose list is swapped loses its selection).</summary>
+    public BindableCollection<string> StrokeAxisOptions => _strokeAxisOptions ??= new BindableCollection<string>([LovenseChannels.Off, .. _axisNames]);
+    private BindableCollection<string> _strokeAxisOptions;
 
     /// <summary>One dropdown per Lovense function: Stroke / Stroke length (Depth) / Off / an axis.</summary>
     public List<LovenseRouteRow> RouteRows => _routeRows ??= CreateRouteRows();
@@ -157,8 +177,11 @@ public class LovenseOSRPlugin : PluginBase
         return DefaultAxisNames();
     }
 
-    public static List<string> RouteOptions(int channel, IEnumerable<string> axes)
+    /// <summary>Values a function's dropdown offers. The stroke axis itself is left out: a function sent
+    /// there would fight the stroke ("Speed → L0" / "Depth → L0" are the ways to drive it).</summary>
+    public static List<string> RouteOptions(int channel, IEnumerable<string> axes, string strokeAxis = null)
     {
+        axes = axes.Where(a => string.IsNullOrEmpty(strokeAxis) || !a.Equals(strokeAxis, StringComparison.OrdinalIgnoreCase));
         var list = new List<string>();
         if (channel is LovenseChannels.Vibrate2 or LovenseChannels.Vibrate3) list.Add(LovenseChannels.LikeMotor1);
         list.Add(LovenseChannels.Stroke);
@@ -193,11 +216,21 @@ public class LovenseOSRPlugin : PluginBase
 
     private void RefreshOptions()
     {
+        var names = _axisNames;
+        Execute.OnUIThread(() =>
+        {
+            foreach (var axis in names.Where(a => !StrokeAxisOptions.Contains(a)).ToList())
+                StrokeAxisOptions.Add(axis);
+            NotifyOfPropertyChange(nameof(StrokeAxisChoice));
+        });
+        RefreshRouteOptions();
+    }
+
+    private void RefreshRouteOptions()
+    {
         if (_routeRows == null) return;
-        StrokeAxisOptions = [LovenseChannels.Off, .. _axisNames];
-        NotifyOfPropertyChange(nameof(StrokeAxisChoice));
-        foreach (var row in RouteRows)
-            row.SetOptions(RouteOptions(row.Channel, _axisNames));
+        foreach (var row in _routeRows)
+            row.SetOptions(RouteOptions(row.Channel, _axisNames, _axisName), _axisName);
     }
 
     private void OnRouteChanged()
@@ -210,10 +243,8 @@ public class LovenseOSRPlugin : PluginBase
     {
         if (_routeRows == null) return;
         var notes = new List<string>();
-        foreach (var row in RouteRows.Where(r => !string.IsNullOrEmpty(_axisName) && r.Target.Equals(_axisName, StringComparison.OrdinalIgnoreCase)))
-            notes.Add($"{row.Label} -> {row.Target} is ignored: {row.Target} is the stroke axis.");
-        if (string.IsNullOrEmpty(_axisName) && RouteRows.Any(r => r.Target is LovenseChannels.Stroke or LovenseChannels.StrokeLength))
-            notes.Add("No stroke axis selected: functions set to Stroke do nothing.");
+        if (string.IsNullOrEmpty(_axisName) && RouteRows.Any(r => r.Target is LovenseChannels.Stroke or LovenseChannels.StrokeLength or LovenseChannels.LikeMotor1))
+            notes.Add("No stroke axis selected: functions set to Speed / Depth do nothing.");
         RoutingInfo = string.Join("\n", notes);
     }
 
@@ -221,7 +252,7 @@ public class LovenseOSRPlugin : PluginBase
     private List<LovenseRouteRow> CreateRouteRows()
     {
         _routeRows = Enumerable.Range(0, LovenseChannels.Count)
-            .Select(c => new LovenseRouteRow(c, LovenseChannels.All[c].Label, RouteOptions(c, _axisNames), LovenseChannels.DefaultRoute(c), OnRouteChanged))
+            .Select(c => new LovenseRouteRow(c, LovenseChannels.All[c].Label, RouteOptions(c, _axisNames, _axisName), _axisName, LovenseChannels.DefaultRoute(c), OnRouteChanged))
             .ToList();
         OnRouteChanged();
         return _routeRows;
@@ -261,6 +292,7 @@ public class LovenseOSRPlugin : PluginBase
         if (action == SettingsAction.Loading && settings != null)
             UpgradeSettings(settings);
         base.HandleSettings(settings, action);
+        if (action == SettingsAction.Loading) _fields?.Refresh();
     }
 
     /// <summary>
@@ -725,25 +757,73 @@ public class LovenseOSRPlugin : PluginBase
     }
 }
 
+/// <summary>
+/// The number settings as text, for the panel's text boxes. Accepts "0,5" as well as "0.5"; an empty
+/// or unreadable entry is dropped and the box shows the current value again, and a clamped value
+/// shows as clamped (with plain number bindings WPF keeps showing what was typed).
+/// </summary>
+public sealed class LovenseNumberFields(object owner) : PropertyChangedBase
+{
+    private static readonly IFormatProvider Inv = System.Globalization.CultureInfo.InvariantCulture;
+
+    public string this[string name]
+    {
+        get => owner.GetType().GetProperty(name)?.GetValue(owner) switch
+        {
+            double d => d.ToString("0.###", Inv),
+            int i => i.ToString(Inv),
+            _ => "",
+        };
+        set
+        {
+            var p = owner.GetType().GetProperty(name);
+            var text = (value ?? "").Trim().Replace(',', '.');
+            if (p != null && double.TryParse(text, System.Globalization.NumberStyles.Float, Inv, out var d) && double.IsFinite(d))
+            {
+                if (p.PropertyType == typeof(int)) p.SetValue(owner, (int)Math.Clamp(Math.Round(d), int.MinValue, int.MaxValue));
+                else if (p.PropertyType == typeof(double)) p.SetValue(owner, d);
+            }
+            Execute.PostToUIThread(Refresh); // PropertyChangedBase.Refresh: every box re-reads
+        }
+    }
+}
+
+/// <summary>A dropdown entry: the saved value ("Stroke", "V0", ...) and what the panel shows ("Speed → L0", "V0").</summary>
+public sealed class LovenseRouteOption(string value, string display) : PropertyChangedBase
+{
+    private string _display = display;
+    public string Value { get; } = value;
+    public string Display { get => _display; set => SetAndNotify(ref _display, value); }
+    public override string ToString() => Display;
+}
+
 /// <summary>One line of the routing table in the panel: a Lovense function and where it goes.</summary>
 public sealed class LovenseRouteRow : PropertyChangedBase
 {
     private readonly Action _changed;
     private string _target;
-    private List<string> _options;
+    private string _strokeAxis;
+    private List<string> _wanted = [];
 
-    public LovenseRouteRow(int channel, string label, List<string> options, string target, Action changed)
+    public LovenseRouteRow(int channel, string label, List<string> options, string strokeAxis, string target, Action changed)
     {
         Channel = channel;
         Label = label;
-        _options = options;
         _target = target;
         _changed = changed;
+        SetOptions(options, strokeAxis);
     }
 
     public int Channel { get; }
     public string Label { get; }
-    public List<string> Options { get => _options; private set => SetAndNotify(ref _options, value); }
+
+    /// <summary>What the dropdown lists (its SelectedValue is Target). Only changed on the UI thread
+    /// (MFP loads settings on another thread, and WPF throws if a bound list changes there) and only
+    /// item by item: a ComboBox whose ItemsSource is swapped loses its selection.</summary>
+    public BindableCollection<LovenseRouteOption> Choices { get; } = new();
+
+    /// <summary>Saved values, in dropdown order.</summary>
+    public List<string> Options => _wanted;
 
     public string Target
     {
@@ -751,18 +831,48 @@ public sealed class LovenseRouteRow : PropertyChangedBase
         set
         {
             if (string.IsNullOrWhiteSpace(value)) return; // the ComboBox briefly clears it while its options change
-            if (!_options.Contains(value)) Options = [.. _options, value];
+            if (!_wanted.Contains(value)) { _wanted = [.. _wanted, value]; Sync(); }
             if (SetAndNotify(ref _target, value)) _changed?.Invoke();
         }
     }
 
-    /// <summary>New option list (axes of the selected device); keeps the current target selectable.</summary>
-    public void SetOptions(List<string> options)
+    /// <summary>Panel text for a saved value: the stroke options name the axis they move.</summary>
+    public static string Describe(string value, string strokeAxis)
     {
-        if (!options.Contains(_target)) options = [.. options, _target];
-        Options = options;
-        NotifyOfPropertyChange(nameof(Target));
+        var axis = string.IsNullOrEmpty(strokeAxis) ? "(no stroke axis)" : strokeAxis;
+        return value switch
+        {
+            LovenseChannels.Stroke => $"Speed → {axis}",
+            LovenseChannels.StrokeLength => $"Depth → {axis}",
+            _ when !string.IsNullOrEmpty(strokeAxis) && value.Equals(strokeAxis, StringComparison.OrdinalIgnoreCase) => $"Speed → {axis}",
+            _ => value,
+        };
     }
+
+    /// <summary>New option list (axes of the selected device, stroke axis); keeps the current target selectable.</summary>
+    public void SetOptions(List<string> options, string strokeAxis)
+    {
+        _strokeAxis = strokeAxis;
+        _wanted = options.Contains(_target) ? [.. options] : [.. options, _target];
+        Sync();
+    }
+
+    private void Sync() => Execute.OnUIThread(() =>
+    {
+        var wanted = _wanted;
+        var axis = _strokeAxis;
+        for (var i = 0; i < wanted.Count; i++)
+        {
+            var at = -1;
+            for (var j = i; j < Choices.Count; j++)
+                if (Choices[j].Value == wanted[i]) { at = j; break; }
+            if (at < 0) Choices.Insert(i, new LovenseRouteOption(wanted[i], Describe(wanted[i], axis)));
+            else if (at != i) Choices.Move(at, i);
+        }
+        while (Choices.Count > wanted.Count) Choices.RemoveAt(Choices.Count - 1);
+        foreach (var c in Choices) c.Display = Describe(c.Value, axis);
+        NotifyOfPropertyChange(nameof(Target)); // re-select once the entry exists
+    });
 }
 
 // =================================================================================================
@@ -1379,8 +1489,8 @@ public sealed class LovenseMotion
                                                  && !r.Equals(LovenseChannels.Off, StringComparison.OrdinalIgnoreCase)
                                                  && !r.Equals(LovenseChannels.LikeMotor1, StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>Channels routed to an axis that is also the stroke axis are ignored (the stroke owns it).</summary>
-    public bool IsConflict(int channel)
+    /// <summary>A channel routed to the stroke axis by name: the same as "Stroke" (speed of the stroke there).</summary>
+    public bool IsStrokeAxisRoute(int channel)
     {
         var r = Route(channel);
         return IsAxisRoute(r) && !string.IsNullOrEmpty(StrokeAxis) && r.Equals(StrokeAxis, StringComparison.OrdinalIgnoreCase);
@@ -1408,9 +1518,9 @@ public sealed class LovenseMotion
             {
                 var route = Route(c);
                 var v = Math.Clamp(Channel(c), 0, 1);
-                if (route.Equals(LovenseChannels.Stroke, StringComparison.OrdinalIgnoreCase)) speedTarget = Math.Max(speedTarget, v);
+                if (route.Equals(LovenseChannels.Stroke, StringComparison.OrdinalIgnoreCase) || IsStrokeAxisRoute(c)) speedTarget = Math.Max(speedTarget, v);
                 else if (route.Equals(LovenseChannels.StrokeLength, StringComparison.OrdinalIgnoreCase)) { hasDepth = true; depthTarget = Math.Max(depthTarget, v); }
-                else if (IsAxisRoute(route) && !IsConflict(c)) axisTargets[route] = Math.Max(axisTargets.GetValueOrDefault(route), v);
+                else if (IsAxisRoute(route)) axisTargets[route] = Math.Max(axisTargets.GetValueOrDefault(route), v);
             }
 
             // A game that only sends Depth still strokes (at that level), as before.
