@@ -63,6 +63,8 @@ Lovense games send two kinds of motion, and the plugin keeps them apart:
   their intensity sets the speed, and `Depth` (set to **Depth → L0**) sets how long the strokes are.
   Speed and depth therefore always end up on the same axis, and only one axis strokes at a time.
   The labels follow the stroke axis: pick `L1` and they read *Speed → L1* / *Depth → L1*.
+  The first line of the routing grid, **Position → L0**, is fixed text (nothing to choose): it shows
+  where position commands go and follows the stroke axis too.
 * **Everything else** can go to any axis: pick an axis (`V0`, `V1`, `R0`, …) in a function's dropdown
   and that axis gets the function's intensity as 0–100 %. Several functions on one axis: the strongest wins.
 

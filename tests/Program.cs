@@ -514,8 +514,11 @@ internal static class Program
         Check(Shown(d.RouteRows[LovenseChannels.Thrusting]) == "Speed → L0", "speed label: " + Shown(d.RouteRows[LovenseChannels.Thrusting]));
         Check(Shown(d.RouteRows[LovenseChannels.Depth]) == "Depth → L0", "depth label");
         Check(!d.RouteRows[LovenseChannels.Rotate].Options.Contains("L0") && d.RouteRows[LovenseChannels.Rotate].Options.Contains("L1"), "stroke axis left out of the function lists");
+        Check(d.PanelRows[0].IsFixed && d.PanelRows[0].FixedText == "Position → L0" && d.PanelRows.Count == LovenseChannels.Count + 1, "fixed Position line first");
         d.StrokeAxisChoice = "L1";
         Check(Shown(d.RouteRows[LovenseChannels.Thrusting]) == "Speed → L1", "label follows the stroke axis");
+        Check(d.PositionRow.FixedText == "Position → L1", "Position line follows the stroke axis");
+        Check(!d.Routes.ContainsKey("Position") && d.Routes.Count == LovenseChannels.Count, "Position line is not a saved route");
         Check(d.RouteRows[LovenseChannels.Rotate].Options.Contains("L0") && !d.RouteRows[LovenseChannels.Rotate].Options.Contains("L1"), "lists follow the stroke axis");
         d.StrokeAxisChoice = null;
         Check(d.AxisName == "L1", "a null from the ComboBox does not clear the stroke axis");

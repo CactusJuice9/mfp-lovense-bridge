@@ -60,10 +60,10 @@
         </WrapPanel>
 
         <TextBlock TextWrapping="Wrap" Margin="0 8 0 2" Opacity="0.8">
-            Where each Lovense function goes. "Speed → (stroke axis)": the intensity sets how fast the stroke axis strokes (strongest one wins). "Depth → (stroke axis)": Depth sets how long the strokes are.
+            Where each Lovense command goes. Position commands (stroker games) always move the stroke axis directly. "Speed → (stroke axis)": the intensity sets how fast the stroke axis strokes (strongest one wins). "Depth → (stroke axis)": Depth sets how long the strokes are.
             An axis name (V0, V1, ...): that axis follows the function's intensity 0-100 % directly, e.g. Vibrate motor 1 → V0 and motor 2 → V1 for a two-motor toy like the Edge.
         </TextBlock>
-        <ItemsControl ItemsSource="{Binding RouteRows}">
+        <ItemsControl ItemsSource="{Binding PanelRows}">
             <ItemsControl.ItemsPanel>
                 <ItemsPanelTemplate>
                     <WrapPanel/>
@@ -71,9 +71,12 @@
             </ItemsControl.ItemsPanel>
             <ItemsControl.ItemTemplate>
                 <DataTemplate>
-                    <StackPanel Orientation="Horizontal" Width="260">
+                    <StackPanel Orientation="Horizontal" Width="260" ToolTip="{Binding ToolTip}">
                         <TextBlock Style="{StaticResource Label}" Text="{Binding Label}" Width="115"/>
-                        <ComboBox Style="{StaticResource Choice}" Width="125" ItemsSource="{Binding Choices}"
+                        <!-- fixed line (Position): plain text that follows the stroke axis, nothing to pick -->
+                        <TextBlock Text="{Binding FixedText}" Visibility="{Binding FixedVisibility}" Width="125" Margin="0 2 20 2"
+                                   VerticalAlignment="Center" Opacity="0.8"/>
+                        <ComboBox Style="{StaticResource Choice}" Width="125" ItemsSource="{Binding Choices}" Visibility="{Binding ChoiceVisibility}"
                                   SelectedValuePath="Value" SelectedValue="{Binding Target}">
                             <ComboBox.ItemTemplate>
                                 <!-- live binding, so "Speed → L0" follows a change of the stroke axis -->

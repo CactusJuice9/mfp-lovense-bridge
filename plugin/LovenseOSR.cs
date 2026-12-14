@@ -122,6 +122,7 @@ public class LovenseOSRPlugin : PluginBase
                 foreach (var row in _routeRows.Where(r => r.Target.Equals(_axisName, StringComparison.OrdinalIgnoreCase)))
                     row.Target = LovenseChannels.Stroke;
             RefreshRouteOptions(); // "Speed → L0" labels name the stroke axis, and it leaves the function lists
+            _positionRow?.SetStrokeAxis(_axisName);
             UpdateRoutingInfo();
         }
     }
@@ -140,6 +141,14 @@ public class LovenseOSRPlugin : PluginBase
 
     /// <summary>One dropdown per Lovense function: Stroke / Stroke length (Depth) / Off / an axis.</summary>
     public List<LovenseRouteRow> RouteRows => _routeRows ??= CreateRouteRows();
+
+    /// <summary>What the routing grid shows: a fixed "Position → L0" line (Position / PatternV2 always
+    /// move the stroke axis directly, nothing to choose), then one dropdown per function.</summary>
+    public List<LovenseRouteRow> PanelRows => _panelRows ??= [PositionRow, .. RouteRows];
+    private List<LovenseRouteRow> _panelRows;
+    public LovenseRouteRow PositionRow => _positionRow ??= LovenseRouteRow.Fixed("Position",
+        "Position and PatternV2 commands (stroker games) are positions: they always move the stroke axis directly.", _axisName);
+    private LovenseRouteRow _positionRow;
     private List<LovenseRouteRow> _routeRows;
 
     /// <summary>Saved as { "Vibrate1": "V0", "Thrusting": "Stroke", ... }. Replace: the getter builds a new
@@ -816,6 +825,24 @@ public sealed class LovenseRouteRow : PropertyChangedBase
 
     public int Channel { get; }
     public string Label { get; }
+
+    // A fixed line (no dropdown): text only, e.g. "Position → L0".
+    public bool IsFixed { get; private init; }
+    public string ToolTip { get; private init; }
+    public System.Windows.Visibility ChoiceVisibility => IsFixed ? System.Windows.Visibility.Collapsed : System.Windows.Visibility.Visible;
+    public System.Windows.Visibility FixedVisibility => IsFixed ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed;
+    private string _fixedText = "";
+    public string FixedText { get => _fixedText; private set => SetAndNotify(ref _fixedText, value); }
+
+    public static LovenseRouteRow Fixed(string label, string toolTip, string strokeAxis)
+    {
+        var row = new LovenseRouteRow(-1, label, [], strokeAxis, LovenseChannels.Off, null) { IsFixed = true, ToolTip = toolTip };
+        row.SetStrokeAxis(strokeAxis);
+        return row;
+    }
+
+    public void SetStrokeAxis(string strokeAxis)
+        => FixedText = $"{Label} → {(string.IsNullOrEmpty(strokeAxis) ? "(no stroke axis)" : strokeAxis)}";
 
     /// <summary>What the dropdown lists (its SelectedValue is Target). Only changed on the UI thread
     /// (MFP loads settings on another thread, and WPF throws if a bound list changes there) and only
