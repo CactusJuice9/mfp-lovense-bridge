@@ -108,10 +108,7 @@
                     <StackPanel Width="260" Margin="0 0 8 4" ToolTip="{Binding ToolTip}" Visibility="{Binding RowVisibility}">
                     <StackPanel Orientation="Horizontal">
                         <TextBlock Style="{StaticResource Label}" Text="{Binding Label}" Width="80"/>
-                        <!-- fixed line (Position): plain text that follows the stroke axis, nothing to pick -->
-                        <TextBlock Text="{Binding FixedText}" Visibility="{Binding FixedVisibility}" Width="170" Margin="0 2 0 2"
-                                   VerticalAlignment="Center" Opacity="0.8"/>
-                        <ComboBox Style="{StaticResource Choice}" Width="170" Margin="0 2 0 2" ItemsSource="{Binding Choices}" Visibility="{Binding ChoiceVisibility}"
+                        <ComboBox Style="{StaticResource Choice}" Width="170" Margin="0 2 0 2" ItemsSource="{Binding Choices}"
                                   SelectedValuePath="Value" SelectedValue="{Binding Target}">
                             <ComboBox.ItemTemplate>
                                 <!-- live binding, so "Stroker Axis Speed (L0)" follows a change of the stroker axis -->

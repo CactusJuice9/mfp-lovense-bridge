@@ -79,8 +79,10 @@ game does not react to a toy, use *All functions*.)
 
 Lovense games send two kinds of motion, and the plugin keeps them apart:
 
-* **Movement** goes to the one **Stroker axis** (dropdown: `L0`, `L1`, …). `Position` and
-  `PatternV2` move it directly (the fixed *Position: Stroker Axis (L0)* line). Functions set to
+* **Positions** (`Position`, `PatternV2` from stroker games) move an axis directly. By default that
+  is the stroker axis (*Position: Stroker Axis (L0)*); pick another axis (e.g. `R1`) or *Off* in the
+  Position dropdown to send them elsewhere.
+* **Strokes** go to the one **Stroker axis** (dropdown: `L0`, `L1`, …). Functions set to
   **Stroker Axis Speed (L0)** become strokes on it: their intensity sets the speed, and `Depth`
   (set to **Stroker Axis Depth (L0)**) sets how long the strokes are. Only one axis strokes.
 * **Everything else** can go to any axis: pick an axis (`V0`, `V1`, `R0`, …) in a function's dropdown
@@ -93,6 +95,7 @@ Hover the (i) next to *Stroker axis* for a summary, and hover a function for wha
 | Stroker Axis Speed (L0) | Intensity = stroke speed on the stroker axis (default for every function) |
 | Stroker Axis Depth (L0) | `Depth` only (its default): sets the stroke length; alone it also strokes |
 | Like Vibrate 1 | Vibrate 2 / 3 only (their default): goes wherever Vibrate 1 goes |
+| Stroker Axis (L0) | Position only (its default): positions go to the stroker axis |
 | Off | Ignored |
 | an axis name | That axis follows the intensity (0–20 → 0–100 %) |
 

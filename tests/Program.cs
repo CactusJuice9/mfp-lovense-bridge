@@ -42,6 +42,7 @@ internal static class Program
         Run("Settings: toy name becomes the Toy dropdown (old default = All functions)", SettingsUpgrade);
         Run("Settings: v3 - default ports cleared, vibration axis becomes routes", SettingsUpgradeV3);
         Run("Panel: port box - empty = default, typed port kept, junk rejected", PortText);
+        Run("Motion: Position line can go to another axis or Off", MotionPositionAxis);
         Run("Panel: live bar level - clamped, tiny changes skipped, zero always shown", BarLevel);
         Run("Settings: routes, stroke axis and ports survive save + load", SettingsRoundTrip);
         Run("Header: starts with the #:plugin line MFP 1.34.7 requires", PluginHeader);
@@ -420,6 +421,21 @@ internal static class Program
         Check(off.IsIdle, "Off stays idle");
     }
 
+    private static void MotionPositionAxis()
+    {
+        LovenseEngine.Frame Pos(double p) => new() { Mode = LovenseEngine.Mode.Position, Position = p, NewPosition = true, PositionDurationSec = 0.2, StrokeHi = 1 };
+        var def = new LovenseMotion();
+        Check(def.Tick(Pos(0.7), 0.02, 0.02).Single().Axis == "L0", "default: positions go to the stroker axis");
+        var r1 = new LovenseMotion { PositionAxis = "R1" };
+        var o = r1.Tick(Pos(0.7), 0.02, 0.02);
+        Check(o.Count == 1 && o[0].Axis == "R1", "Position -> R1: " + string.Join(",", o.Select(x => x.Axis)));
+        Near(o[0].Value, 0.7, "R1 gets the position");
+        var back = r1.Tick(new LovenseEngine.Frame { Mode = LovenseEngine.Mode.Idle, StrokeHi = 1 }, 0.02, 0.02);
+        Check(back.Count == 1 && back[0].Axis == "R1", "R1 goes back to rest when the game stops");
+        var off = new LovenseMotion { PositionAxis = "Off" };
+        Check(off.Tick(Pos(0.7), 0.02, 0.02).Count == 0, "Position Off: nothing moves");
+    }
+
     private static void MotionDepth()
     {
         LovenseMotion M() => new() { LevelSmoothingSec = 0, MinStroke = 0.3, ScaleStroke = true };
@@ -549,10 +565,18 @@ internal static class Program
         Check(Shown(d.RouteRows[LovenseChannels.Thrusting]) == "Stroker Axis Speed (L0)", "speed label: " + Shown(d.RouteRows[LovenseChannels.Thrusting]));
         Check(Shown(d.RouteRows[LovenseChannels.Depth]) == "Stroker Axis Depth (L0)", "depth label");
         Check(!d.RouteRows[LovenseChannels.Rotate].Options.Contains("L0") && d.RouteRows[LovenseChannels.Rotate].Options.Contains("L1"), "stroke axis left out of the function lists");
-        Check(d.PanelRows[0].IsFixed && d.PanelRows[0].FixedText == "Stroker Axis (L0)" && d.PanelRows.Count == LovenseChannels.Count + 1, "fixed Position line first");
+        Check(d.PanelRows[0] == d.PositionRow && Shown(d.PositionRow) == "Stroker Axis (L0)" && d.PanelRows.Count == LovenseChannels.Count + 1, "Position line first, default Stroker Axis (L0)");
+        Check(d.PositionRow.Options.Contains("Off") && d.PositionRow.Options.Contains("R1") && !d.PositionRow.Options.Contains("L0"), "Position offers Off and other axes, not the stroker axis twice");
         d.StrokeAxisChoice = "L1";
         Check(Shown(d.RouteRows[LovenseChannels.Thrusting]) == "Stroker Axis Speed (L1)", "label follows the stroke axis");
-        Check(d.PositionRow.FixedText == "Stroker Axis (L1)", "Position line follows the stroke axis");
+        Check(Shown(d.PositionRow) == "Stroker Axis (L1)", "Position label follows the stroker axis");
+        d.PositionAxis = "R1";
+        Check(d.PositionRow.Target == "R1" && JObject.FromObject(d)["PositionAxis"]?.ToString() == "R1", "Position -> R1, saved");
+        var e2 = new LovenseOSRPlugin();
+        JsonConvert.PopulateObject("{\"PositionAxis\":\"R1\"}", e2);
+        Check(e2.PositionRow.Target == "R1", "Position axis loaded");
+        e2.StrokeAxisChoice = "R1";
+        Check(e2.PositionRow.Target == "Stroker axis", "Position on the new stroker axis becomes Stroker Axis");
         Check(!d.Routes.ContainsKey("Position") && d.Routes.Count == LovenseChannels.Count, "Position line is not a saved route");
         Check(d.RouteRows[LovenseChannels.Rotate].Options.Contains("L0") && !d.RouteRows[LovenseChannels.Rotate].Options.Contains("L1"), "lists follow the stroke axis");
         d.StrokeAxisChoice = null;

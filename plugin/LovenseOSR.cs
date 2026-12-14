@@ -1,6 +1,6 @@
 #:plugin
 #:name LovenseOSR
-#:version 1.3.0
+#:version 1.4.0
 #:author CactusJuice
 #:url https://github.com/CactusJuice9/mfp-lovense-bridge
 #:description Lets games with Lovense integration drive MFP axes (OSR / T-code) by pretending to be Lovense Remote's Game Mode API.
@@ -145,8 +145,9 @@ public class LovenseOSRPlugin : PluginBase
             if (_routeRows != null && _axisName.Length > 0)
                 foreach (var row in _routeRows.Where(r => r.Target.Equals(_axisName, StringComparison.OrdinalIgnoreCase)))
                     row.Target = LovenseChannels.Stroke;
+            if (_positionRow != null && _axisName.Length > 0 && _positionRow.Target.Equals(_axisName, StringComparison.OrdinalIgnoreCase))
+                _positionRow.Target = LovenseChannels.StrokerAxis;
             RefreshRouteOptions(); // "Stroker Axis Speed (L0)" labels name the stroker axis, and it leaves the function lists
-            _positionRow?.SetStrokeAxis(_axisName);
             UpdateRoutingInfo();
         }
     }
@@ -173,13 +174,40 @@ public class LovenseOSRPlugin : PluginBase
         }
     }
 
-    /// <summary>What the routing grid shows: a fixed "Position: Stroker Axis (L0)" line (Position / PatternV2 always
-    /// move the stroke axis directly, nothing to choose), then one dropdown per function.</summary>
+    /// <summary>What the routing grid shows: the Position line, then one dropdown per function.</summary>
     public List<LovenseRouteRow> PanelRows => _panelRows ??= [PositionRow, .. RouteRows];
     private List<LovenseRouteRow> _panelRows;
-    public LovenseRouteRow PositionRow => _positionRow ??= LovenseRouteRow.Fixed("Position",
-        "Position / PatternV2 0-100 (stroker games, Solace Pro): a position, so it always moves the Stroker Axis directly.", _axisName, LovenseToys.Find(_toy).Position);
+
+    /// <summary>Position / PatternV2: positions, so they move an axis directly (no stroking). By default
+    /// the stroker axis; can be any other axis, or Off.</summary>
+    public LovenseRouteRow PositionRow => _positionRow ??= new LovenseRouteRow(-1, "Position",
+        "Position / PatternV2 0-100 (stroker games, Solace Pro): a position, sent straight to this axis.",
+        PositionOptions(_axisNames, _axisName), _axisName, LovenseChannels.StrokerAxis, OnPositionChanged) { Shown = LovenseToys.Find(_toy).Position };
     private LovenseRouteRow _positionRow;
+    private volatile string _positionTarget = LovenseChannels.StrokerAxis;
+
+    /// <summary>Saved Position line: "Stroker axis" (default), "Off" or an axis name.</summary>
+    [JsonProperty] public string PositionAxis
+    {
+        get => PositionRow.Target;
+        set
+        {
+            var v = (value ?? "").Trim();
+            if (v.Length == 0 || v.Equals(LovenseChannels.StrokerAxis, StringComparison.OrdinalIgnoreCase)
+                || (_axisName.Length > 0 && v.Equals(_axisName, StringComparison.OrdinalIgnoreCase))) v = LovenseChannels.StrokerAxis;
+            else if (v.Equals(LovenseChannels.Off, StringComparison.OrdinalIgnoreCase)) v = LovenseChannels.Off;
+            PositionRow.Target = v;
+        }
+    }
+
+    public static List<string> PositionOptions(IEnumerable<string> axes, string strokeAxis)
+        => [LovenseChannels.StrokerAxis, LovenseChannels.Off, .. axes.Where(a => string.IsNullOrEmpty(strokeAxis) || !a.Equals(strokeAxis, StringComparison.OrdinalIgnoreCase))];
+
+    private void OnPositionChanged()
+    {
+        _positionTarget = PositionRow.Target;
+        UpdateRoutingInfo();
+    }
     private List<LovenseRouteRow> _routeRows;
 
     /// <summary>Saved as { "Vibrate1": "V0", "Thrusting": "Stroke", ... }. Replace: the getter builds a new
@@ -268,6 +296,7 @@ public class LovenseOSRPlugin : PluginBase
 
     private void RefreshRouteOptions()
     {
+        _positionRow?.SetOptions(PositionOptions(_axisNames, _axisName), _axisName);
         if (_routeRows == null) return;
         foreach (var row in _routeRows)
             row.SetOptions(RouteOptions(row.Channel, _axisNames, _axisName), _axisName);
@@ -283,8 +312,9 @@ public class LovenseOSRPlugin : PluginBase
     {
         if (_routeRows == null) return;
         var notes = new List<string>();
-        if (string.IsNullOrEmpty(_axisName) && RouteRows.Any(r => r.Shown && r.Target is LovenseChannels.Stroke or LovenseChannels.StrokeLength or LovenseChannels.LikeMotor1))
-            notes.Add("No Stroker Axis selected: functions set to Stroker Axis Speed / Depth do nothing.");
+        if (string.IsNullOrEmpty(_axisName) && (RouteRows.Any(r => r.Shown && r.Target is LovenseChannels.Stroke or LovenseChannels.StrokeLength or LovenseChannels.LikeMotor1)
+                                                 || (_positionRow is { Shown: true } && _positionRow.Target == LovenseChannels.StrokerAxis)))
+            notes.Add("No Stroker Axis selected: lines set to Stroker Axis do nothing.");
         RoutingInfo = string.Join("\n", notes);
     }
 
@@ -556,7 +586,7 @@ public class LovenseOSRPlugin : PluginBase
     {
         var s = Engine.Snapshot();
         var axes = new JObject();
-        var routed = (_routes ?? []).Where(r => !LovenseChannels.IsSpecial(r));
+        var routed = (_routes ?? []).Append(_positionTarget).Where(r => !LovenseChannels.IsSpecial(r));
         foreach (var name in new[] { _axisName }.Concat(routed).Where(n => !string.IsNullOrEmpty(n)).Distinct(StringComparer.OrdinalIgnoreCase))
         {
             if (!DeviceAxis.TryParse(name, out var axis)) { axes[name] = "unknown axis - check the axis name / selected device in MFP"; continue; }
@@ -575,6 +605,7 @@ public class LovenseOSRPlugin : PluginBase
             ["server"] = ServerStatus,
             ["connect"] = ConnectInfo,
             ["toy"] = _toy,
+            ["positionAxis"] = _positionTarget,
             ["mode"] = s.Mode.ToString(),
             ["intensity"] = Math.Round(s.Level * 20, 2),
             ["channels"] = new JObject(Enumerable.Range(0, LovenseChannels.Count).Select(c => new JProperty(LovenseChannels.All[c].Key,
@@ -640,6 +671,7 @@ public class LovenseOSRPlugin : PluginBase
         var m = _motion;
         m.StrokeAxis = _axisName;
         m.Routes = _routes;
+        m.PositionAxis = _positionTarget;
         m.MinSpeedHz = _minSpeedHz;
         m.MaxSpeedHz = _maxSpeedHz;
         m.ScaleStroke = _scaleStroke;
@@ -889,12 +921,7 @@ public sealed class LovenseRouteRow : PropertyChangedBase
     public bool Shown { get => _shown; set { if (SetAndNotify(ref _shown, value)) NotifyOfPropertyChange(nameof(RowVisibility)); } }
     public System.Windows.Visibility RowVisibility => _shown ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed;
 
-    // A fixed line (no dropdown): text only, e.g. "Stroker Axis (L0)".
-    public bool IsFixed { get; private init; }
     public string ToolTip { get; }
-    public System.Windows.Visibility ChoiceVisibility => IsFixed ? System.Windows.Visibility.Collapsed : System.Windows.Visibility.Visible;
-    public System.Windows.Visibility FixedVisibility => IsFixed ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed;
-    private string _fixedText = "";
 
     /// <summary>What the game sends on this function right now, 0..1 (the bar under it). Only changes
     /// of at least 0.5 % notify, so an idle panel costs nothing.</summary>
@@ -910,17 +937,6 @@ public sealed class LovenseRouteRow : PropertyChangedBase
             NotifyOfPropertyChange();
         }
     }
-    public string FixedText { get => _fixedText; private set => SetAndNotify(ref _fixedText, value); }
-
-    public static LovenseRouteRow Fixed(string label, string toolTip, string strokeAxis, bool shown = true)
-    {
-        var row = new LovenseRouteRow(-1, label, toolTip, [], strokeAxis, LovenseChannels.Off, null) { IsFixed = true, Shown = shown };
-        row.SetStrokeAxis(strokeAxis);
-        return row;
-    }
-
-    public void SetStrokeAxis(string strokeAxis)
-        => FixedText = $"Stroker Axis ({(string.IsNullOrEmpty(strokeAxis) ? "off" : strokeAxis)})";
 
     /// <summary>What the dropdown lists (its SelectedValue is Target). Only changed on the UI thread
     /// (MFP loads settings on another thread, and WPF throws if a bound list changes there) and only
@@ -950,6 +966,7 @@ public sealed class LovenseRouteRow : PropertyChangedBase
             LovenseChannels.Stroke => $"Stroker Axis Speed ({axis})",
             LovenseChannels.StrokeLength => $"Stroker Axis Depth ({axis})",
             LovenseChannels.LikeMotor1 => "Like Vibrate 1",
+            LovenseChannels.StrokerAxis => $"Stroker Axis ({axis})",
             _ when !string.IsNullOrEmpty(strokeAxis) && value.Equals(strokeAxis, StringComparison.OrdinalIgnoreCase) => $"Stroker Axis Speed ({axis})",
             _ => value,
         };
@@ -1529,6 +1546,8 @@ public static class LovenseChannels
 
     /// <summary>Route targets besides an axis name.</summary>
     public const string Stroke = "Stroke", StrokeLength = "Stroke length", Off = "Off", LikeMotor1 = "Like motor 1";
+    /// <summary>Position line only: positions go to whatever the stroker axis is.</summary>
+    public const string StrokerAxis = "Stroker axis";
 
     /// <summary>Everything strokes, Depth sets the stroke length, motors 2/3 go wherever motor 1 goes
     /// (a plain Vibrate command drives every motor, so routing motor 1 is enough for one-motor toys).</summary>
@@ -1540,7 +1559,7 @@ public static class LovenseChannels
     };
 
     /// <summary>Route names that are not axes.</summary>
-    public static bool IsSpecial(string route) => route is Stroke or StrokeLength or Off or LikeMotor1;
+    public static bool IsSpecial(string route) => route is Stroke or StrokeLength or Off or LikeMotor1 or StrokerAxis;
 
     /// <summary>Engine letters -> channel levels. A motor without its own VibrateN command follows Vibrate.</summary>
     public static double[] FromLetters(IReadOnlyDictionary<char, double> raw)
@@ -1641,6 +1660,10 @@ public sealed class LovenseMotion
     /// <summary>Per LovenseChannels index: Stroke, Stroke length, Off (or empty), or an MFP axis name
     /// that gets the channel's level 0..1. Null = defaults (everything strokes, Depth = stroke length).</summary>
     public string[] Routes;
+    /// <summary>Where Position / PatternV2 go: "Stroker axis" (or empty) = StrokeAxis, "Off" = nowhere, or an axis.</summary>
+    public string PositionAxis;
+    private string PosAxis => string.IsNullOrWhiteSpace(PositionAxis) || PositionAxis.Equals(LovenseChannels.StrokerAxis, StringComparison.OrdinalIgnoreCase) ? StrokeAxis
+                            : PositionAxis.Equals(LovenseChannels.Off, StringComparison.OrdinalIgnoreCase) ? null : PositionAxis;
     public double MinSpeedHz = 0.5, MaxSpeedHz = 2.5;
     public bool ScaleStroke = true;
     public double MinStroke = 0.3;
@@ -1756,12 +1779,12 @@ public sealed class LovenseMotion
             case LovenseEngine.Mode.Position:
                 _level = 0; _depth = 0; _stroking = false; _positioning = true;
                 if (frame.NewPosition)
-                    Stroke(outputs, Flip(lo + (hi - lo) * frame.Position, lo, hi), frame.PositionDurationSec, false);
+                    MovePosition(outputs, Flip(lo + (hi - lo) * frame.Position, lo, hi), frame.PositionDurationSec, false);
                 break;
 
             case LovenseEngine.Mode.PatternV2:
                 _level = 0; _depth = 0; _stroking = false; _positioning = true;
-                Stroke(outputs, Flip(lo + (hi - lo) * frame.Position, lo, hi), period, true);
+                MovePosition(outputs, Flip(lo + (hi - lo) * frame.Position, lo, hi), period, true);
                 break;
 
             default:
@@ -1777,8 +1800,8 @@ public sealed class LovenseMotion
     /// <summary>Glides the stroke axis back to rest once, after it moved.</summary>
     private void StrokeIdle(List<Output> outputs)
     {
-        if (_stroking || _positioning)
-            Stroke(outputs, Idle, 0.6, false);
+        if (_positioning) MovePosition(outputs, Idle, 0.6, false);
+        else if (_stroking) Stroke(outputs, Idle, 0.6, false);
         _stroking = false;
         _positioning = false;
     }
@@ -1804,6 +1827,18 @@ public sealed class LovenseMotion
 
     // Invert flips a value inside the usable window.
     private double Flip(double v, double lo, double hi) => Invert ? lo + hi - v : v;
+
+    /// <summary>A position for the Position line's axis (the stroker axis unless set otherwise).</summary>
+    private void MovePosition(List<Output> outputs, double value, double durationSec, bool continuous)
+    {
+        var axis = PosAxis;
+        if (string.IsNullOrEmpty(axis) || axis.Equals(StrokeAxis, StringComparison.OrdinalIgnoreCase))
+        {
+            if (!string.IsNullOrEmpty(axis)) Stroke(outputs, value, durationSec, continuous);
+            return;
+        }
+        outputs.Add(new Output(axis, Math.Clamp(value, 0, 1), durationSec, continuous));
+    }
 
     private void Stroke(List<Output> outputs, double value, double durationSec, bool continuous)
     {
