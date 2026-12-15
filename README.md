@@ -5,6 +5,9 @@ A [MultiFunPlayer](https://github.com/Yoooi0/MultiFunPlayer) (MFP) plugin that p
 were Lovense Remote, and the plugin drives an MFP axis instead — so an OSR / SR6 / any T-code device
 (or anything else MFP can output to) follows the game. No ESP32, no Lovense app, no Lovense toy.
 
+> **Needs a Patreon build of MFP (1.34.x).** It does not work with the latest public release on
+> GitHub (1.32.1): that version can't compile the plugin.
+
 ```
  Game (Lovense integration)  --HTTP POST /command-->  LovenseOSR plugin (inside MFP)  -->  MFP  -->  OSR (T-code)
 ```
@@ -25,13 +28,16 @@ by **CactusJuice** · [MIT license](LICENSE) · <https://github.com/CactusJuice9
 
 | | |
 |---|---|
-| MFP 1.34.4 (Patreon) | **Tested end-to-end**: game-style commands → plugin → MFP → T-code on MFP's UDP output (captured and checked) |
+| MFP 1.34.4 (Patreon) | **Tested end-to-end**: game-style commands → plugin → MFP → T-code on MFP's UDP output (captured and checked); v1.8.0 also tested live: L0, V0 and V1 follow game commands, and all three are handed back after Stop |
 | MFP 1.34.7 (Patreon) | **Tested live**: loads at startup, answers game commands over HTTP/HTTPS, drives L0 (short strokes at low intensity, full 0–100 % at max) and hands L0 back after Stop. Needs the .NET 11 Desktop Runtime |
 | MFP 1.34.7, v1.1 routing | **Tested live**: typed port saved and used, empty box shows the default; `Vibrate1:20,Vibrate2:10,Thrusting:10` → V0 100 %, V1 50 %, L0 stroking at 1.5/s, all three axes handed back after Stop |
-| Third Crisis | Uses Lovense's Unity SDK (`http(s)://<ip>:<port>/command`). Not yet tried with the real game |
+| MFP 1.32.1 (latest public release) | **Not supported**: the plugin doesn't compile there |
+| Third Crisis | **Tested with the real game** |
 | Real OSR hardware | Not tested yet (no device connected) |
 
 ## Install
+
+You need a Patreon build of MFP, 1.34.x (see *Status*); 1.34.7 also needs the .NET 11 Desktop Runtime.
 
 1. Copy `plugin/LovenseOSR.cs` and `plugin/LovenseOSR.xaml` into `<MFP folder>\Plugins\`.
 2. Start MFP. The plugin compiles and starts by itself (Plugins section of MFP); it listens on
@@ -181,7 +187,8 @@ there by itself; nothing to set.
 * **"port in use"** — Lovense Remote (or another copy of the plugin) is running. Close it or change
   the ports in the plugin and the game.
 * **Plugin does not appear / compile error** — MFP shows the compiler error in its Plugins section.
-  The plugin needs an MFP version with `#:` plugin directives (1.34.x). MFP 1.34.7 silently skips a
+  The plugin needs a Patreon build of MFP (1.34.x); the public 1.32.1 does not support the `#:` plugin
+  directives and plugin API it uses. MFP 1.34.7 silently skips a
   plugin file whose header has no `#:plugin` line (nothing in the log, empty Plugins list).
 
 ## Development
