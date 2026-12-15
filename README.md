@@ -9,9 +9,9 @@ were Lovense Remote, and the plugin drives an MFP axis instead — so an OSR / S
  Game (Lovense integration)  --HTTP POST /command-->  LovenseOSR plugin (inside MFP)  -->  MFP  -->  OSR (T-code)
 ```
 
-In MFP the plugin is just its header bar: on/off, status, the IP and port to enter in the game (hover the (i) for the HTTPS port and details), and a **gear** that opens the settings. There is nothing to expand, so the plugin hides MFP's expand arrow for its section (if a future MFP version changes that and the arrow stays, it opens a quick-controls row: toy, stroker axis, Test, Stop):
+In MFP the plugin is just its header bar: on/off, status, the IP and port to enter in the game (hover the (i) for the HTTPS port and details), and a **gear** that opens the settings. MFP's expand arrow opens a read-only view: the selected Lovense toy, where each of its functions goes, and a live bar per function showing what the game sends. Nothing there can be changed; that is done in the settings window:
 
-![The LovenseOSR section in MultiFunPlayer: on/off, status, IP and port, and the settings gear](docs/mfp-panel.png)
+![The LovenseOSR section in MultiFunPlayer: header with on/off, status, IP and port and the settings gear; expanded, the toy and its functions with live bars](docs/mfp-panel.png)
 
 The settings have their own window (in MFP's theme colours, frame included), so MFP's window doesn't grow:
 
@@ -50,7 +50,7 @@ by **CactusJuice** · [MIT license](LICENSE) · <https://github.com/CactusJuice9
 
 | Lovense command | On the OSR |
 |---|---|
-| `Function` Vibrate / Vibrate1–3 / Rotate / Thrusting / Oscillate / Pump / Suction / Fingering / Depth / All | Whatever you route each function to (see *Routing* below). By default: stroking — intensity 0–20 sets the **speed** (default 0.5 → 2.5 strokes/s) and, optionally, the **stroke length** (default 30 % → 100 % of the range); the strongest function wins; `Depth` (0–3) sets the stroke length. `timeSec`, `loopRunningSec`/`loopPauseSec` and `stopPrevious` are honoured. |
+| `Function` Vibrate / Vibrate1–3 / Rotate / Thrusting / Oscillate / Pump / Suction / Fingering / Depth / All | Whatever you route each function to (see *Routing* below). By default `Thrusting` strokes — intensity 0–20 sets the **speed** (default 0.5 → 2.5 strokes/s) and, optionally, the **stroke length** (default 30 % → 100 % of the range); `Depth` (0–3) sets the stroke length; Vibrate 1 / 2 drive `V0` / `V1`; the rest is off. `timeSec`, `loopRunningSec`/`loopPauseSec` and `stopPrevious` are honoured. |
 | `Function` `Stroke:min-max` | Narrows the stroke window (within your range). |
 | `Pattern` (rule + strength list) | Same as above, intensity follows the pattern steps. |
 | `Preset` (pulse, wave, fireworks, earthquake) | Built-in intensity patterns. |
@@ -98,21 +98,26 @@ Hover the (i) next to *Stroker axis* for a summary (the (i) next to *Server* cov
 
 | Dropdown value | Meaning |
 |---|---|
-| Stroker Axis Speed (L0) | Intensity = stroke speed on the stroker axis (default for every function) |
+| Stroker Axis Speed (L0) | Intensity = stroke speed on the stroker axis (`Thrusting`'s default) |
 | Stroker Axis Depth (L0) | `Depth` only (its default): sets the stroke length; alone it also strokes |
-| Like Vibrate 1 | Vibrate 2 / 3 only (their default): goes wherever Vibrate 1 goes |
+| Like Vibrate 1 | Vibrate 2 / 3 only: goes wherever Vibrate 1 goes |
 | Stroker Axis (L0) | Position only (its default): positions go to the stroker axis |
-| Off | Ignored |
-| an axis name | That axis follows the intensity (0–20 → 0–100 %) |
+| Off | Ignored (the default for Rotate, Oscillate, Pump, Suction, Fingering, Vibrate 3) |
+| an axis name | That axis follows the intensity (0–20 → 0–100 %); Vibrate 1 → `V0` and Vibrate 2 → `V1` by default |
 
-Everything defaults to *Stroker Axis Speed* so that any game makes an OSR move, whichever functions
-it uses. A plain `Vibrate` command drives every motor; `Vibrate1` / `Vibrate2` / `Vibrate3` one each.
+**Defaults:** Position, Thrusting and Depth drive the stroker axis, Vibrate 1 / 2 go to `V0` / `V1`,
+everything else is *Off*. Many games send the same intensity on every function at once, and with
+several functions on the stroke the strongest one wins; Lovense's `Pump` is scaled 0–3, so a game's
+`Vibrate:2, Pump:1` makes Pump read 33 % against 10 % and it would set the speed on its own. Turn a
+function on (pick *Stroker Axis Speed* or an axis) if your game only uses that one, e.g. a game that
+only sends `Vibrate`: set Vibrate 1 → *Stroker Axis Speed* to make the OSR stroke from it.
+A plain `Vibrate` command drives every motor (so `V0` and `V1`); `Vibrate1` / `Vibrate2` / `Vibrate3` one each.
 Examples:
 
-* **Vibrator on V0, OSR strokes from the rest:** Vibrate → `V0`.
-* **Two-motor toy:** toy *Edge*, Vibrate 1 → `V0`, Vibrate 2 → `V1`.
-* **Rotate** (Nora, Ridge) is a *spin speed*, not an angle. On an OSR it works best as stroke speed
-  (the default); sent to `R0` it would only hold a twist angle proportional to the speed.
+* **Vibrate-only game, OSR strokes:** Vibrate 1 → *Stroker Axis Speed*, Vibrate 2 → *Like Vibrate 1*.
+* **Two-motor toy:** toy *Edge*; Vibrate 1 → `V0`, Vibrate 2 → `V1` (the defaults).
+* **Rotate** (Nora, Ridge) is a *spin speed*, not an angle. On an OSR it works best as stroke speed;
+  sent to `R0` it would only hold a twist angle proportional to the speed.
 
 The stroker axis is not offered again in the functions' dropdowns: sending a function to it *is*
 "Stroker Axis Speed". If you make an axis the stroker axis while a function already points at it,
@@ -146,7 +151,7 @@ first second after a takeover is softer than the rest — that is MFP's safety b
 | Allow games on other devices (LAN) | off | Listen on all interfaces (game on another PC / phone; use this PC's IP) |
 | Lovense toy | All functions | The toy reported to the game; only its functions are listed. A toy name typed in older versions picks that toy if it is in the list (the old default `solace pro` becomes *All functions*) |
 | Stroker axis | `L0` | The axis that strokes / follows positions (dropdown) |
-| Function routing | everything Stroker Axis Speed (L0), Depth → Stroker Axis Depth | See *Routing* above. A *Vibration axis* from older versions becomes "Vibrate 1 → that axis" |
+| Function routing | Thrusting → Stroker Axis Speed, Depth → Stroker Axis Depth, Vibrate 1 / 2 → V0 / V1, the rest Off | See *Routing* above. Routes left at the pre-1.8 defaults (everything on the stroke) switch to these once; routes you changed are kept. A *Vibration axis* from older versions becomes "Vibrate 1 → that axis" |
 | Speed at lowest / full intensity | 0.5 / 2.5 strokes/s | |
 | Smoothing | 0.3 s | How fast speed follows intensity changes |
 | Range min / max | 0 / 100 % | Usable part of the axis (MFP's own limits still apply) |

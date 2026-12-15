@@ -18,6 +18,25 @@
             <Setter Property="Margin" Value="0 2 20 2"/>
             <Setter Property="HorizontalAlignment" Value="Left"/>
         </Style>
+        <!-- Position row: accent colour + bold label, so it stands apart from the intensity functions -->
+        <Style x:Key="RowLabel" TargetType="TextBlock">
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="Margin" Value="0 0 10 0"/>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding IsPosition}" Value="True">
+                    <Setter Property="Foreground" Value="{Binding AccentBrush}"/>
+                    <Setter Property="FontWeight" Value="Bold"/>
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+        <Style x:Key="BarFill" TargetType="Rectangle">
+            <Setter Property="Fill" Value="{DynamicResource PrimaryHueMidBrush}"/>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding IsPosition}" Value="True">
+                    <Setter Property="Fill" Value="{Binding AccentBrush}"/>
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
         <!-- (i) icon: the explanation shows on hover -->
         <Style x:Key="Info" TargetType="Border">
             <Setter Property="Background" Value="Transparent"/>
@@ -81,9 +100,9 @@
                         </ItemsControl.ItemsPanel>
                         <ItemsControl.ItemTemplate>
                             <DataTemplate>
-                                <StackPanel Width="260" Margin="0 0 8 4" Visibility="{Binding RowVisibility}">
+                                <StackPanel Width="{Binding CellWidth}" Margin="0 0 8 4" Visibility="{Binding RowVisibility}">
                                 <StackPanel Orientation="Horizontal">
-                                    <TextBlock Style="{StaticResource Label}" Text="{Binding Label}" Width="80"/>
+                                    <TextBlock Style="{StaticResource RowLabel}" Text="{Binding Label}" Width="80"/>
                                     <ComboBox Style="{StaticResource Choice}" Width="170" Margin="0 2 0 2" ItemsSource="{Binding Choices}"
                                               SelectedValuePath="Value" SelectedValue="{Binding Target}">
                                         <ComboBox.ItemTemplate>
@@ -95,9 +114,9 @@
                                     </ComboBox>
                                 </StackPanel>
                                 <!-- live bar: what the game sends on this function right now, in the MFP theme's primary color -->
-                                <Grid Height="3" Width="250" HorizontalAlignment="Left" Margin="0 1 0 0" SnapsToDevicePixels="True">
-                                    <Rectangle Fill="{DynamicResource PrimaryHueMidBrush}" Opacity="0.2" RadiusX="1.5" RadiusY="1.5"/>
-                                    <Rectangle Fill="{DynamicResource PrimaryHueMidBrush}" RadiusX="1.5" RadiusY="1.5" RenderTransformOrigin="0,0.5">
+                                <Grid Height="3" Width="{Binding BarWidth}" HorizontalAlignment="Left" Margin="0 1 0 0" SnapsToDevicePixels="True">
+                                    <Rectangle Style="{StaticResource BarFill}" Opacity="0.2" RadiusX="1.5" RadiusY="1.5"/>
+                                    <Rectangle Style="{StaticResource BarFill}" RadiusX="1.5" RadiusY="1.5" RenderTransformOrigin="0,0.5">
                                         <Rectangle.RenderTransform>
                                             <ScaleTransform ScaleX="{Binding Level}"/>
                                         </Rectangle.RenderTransform>
@@ -158,7 +177,7 @@
     </plugin:PluginViewBase.Resources>
 
     <plugin:PluginViewBase.ToolBarContent>
-        <DockPanel VerticalAlignment="Center" LastChildFill="True" Loaded="{s:Action HeaderLoaded}">
+        <DockPanel VerticalAlignment="Center" LastChildFill="True">
             <!-- gear on the right, like MFP's own sections: opens the settings window -->
             <Button DockPanel.Dock="Right" Command="{s:Action OpenSettings}" ToolTip="Settings"
                     Style="{DynamicResource MaterialDesignToolButton}" Foreground="{DynamicResource MaterialDesignBody}" Padding="4 0" Margin="8 0 0 0" VerticalAlignment="Center">
@@ -190,14 +209,49 @@
         </DockPanel>
     </plugin:PluginViewBase.ToolBarContent>
 
-    <!-- Fallback: only shown if MFP's expand arrow could not be hidden, so expanding is still useful. -->
-    <WrapPanel Visibility="{Binding QuickControlsVisibility}">
-        <TextBlock Style="{StaticResource Label}" Text="Lovense toy"/>
-        <ComboBox Style="{StaticResource Choice}" Width="200" ItemsSource="{Binding Toys}" DisplayMemberPath="Display"
-                  SelectedValuePath="Key" SelectedValue="{Binding Toy}"/>
-        <TextBlock Style="{StaticResource Label}" Text="Stroker axis"/>
-        <ComboBox Style="{StaticResource Choice}" Width="80" ItemsSource="{Binding StrokeAxisOptions}" SelectedItem="{Binding StrokeAxisChoice}"/>
-        <Button Content="Test" Command="{s:Action TestStroke}" Margin="0 0 10 0"/>
-        <Button Content="Stop" Command="{s:Action StopMotion}"/>
-    </WrapPanel>
+    <!-- Under MFP's expand arrow: a read-only view of the selected toy, where each of its functions
+         goes and a live bar of what the game sends. Changes are made in the settings window (gear). -->
+    <StackPanel Margin="0 0 0 4">
+        <TextBlock Margin="0 0 0 6">
+            <Run Text="Lovense toy:"/>
+            <Run Text="{Binding ToyDisplay, Mode=OneWay}" FontWeight="Bold"/>
+        </TextBlock>
+        <ItemsControl ItemsSource="{Binding PanelRows}" Focusable="False">
+            <ItemsControl.ItemsPanel>
+                <ItemsPanelTemplate>
+                    <WrapPanel/>
+                </ItemsPanelTemplate>
+            </ItemsControl.ItemsPanel>
+            <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                    <StackPanel Width="{Binding CellWidth}" Margin="0 0 8 6" Visibility="{Binding RowVisibility}">
+                        <DockPanel>
+                            <TextBlock Style="{StaticResource RowLabel}" Margin="0" Text="{Binding Label}" Width="80"/>
+                            <TextBlock Text="{Binding TargetDisplay}" TextTrimming="CharacterEllipsis">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="Opacity" Value="0.8"/>
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsPosition}" Value="True">
+                                                <Setter Property="Foreground" Value="{Binding AccentBrush}"/>
+                                                <Setter Property="Opacity" Value="1"/>
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
+                        </DockPanel>
+                        <Grid Height="3" Width="{Binding BarWidth}" HorizontalAlignment="Left" Margin="0 3 0 0" SnapsToDevicePixels="True">
+                            <Rectangle Style="{StaticResource BarFill}" Opacity="0.2" RadiusX="1.5" RadiusY="1.5"/>
+                            <Rectangle Style="{StaticResource BarFill}" RadiusX="1.5" RadiusY="1.5" RenderTransformOrigin="0,0.5">
+                                <Rectangle.RenderTransform>
+                                    <ScaleTransform ScaleX="{Binding Level}"/>
+                                </Rectangle.RenderTransform>
+                            </Rectangle>
+                        </Grid>
+                    </StackPanel>
+                </DataTemplate>
+            </ItemsControl.ItemTemplate>
+        </ItemsControl>
+    </StackPanel>
 </plugin:PluginViewBase>

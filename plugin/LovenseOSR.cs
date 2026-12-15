@@ -1,6 +1,6 @@
 #:plugin
 #:name LovenseOSR
-#:version 1.6.1
+#:version 1.8.0
 #:author CactusJuice
 #:url https://github.com/CactusJuice9/mfp-lovense-bridge
 #:description Lets games with Lovense integration drive MFP axes (OSR / T-code) by pretending to be Lovense Remote's Game Mode API.
@@ -97,10 +97,12 @@ public class LovenseOSRPlugin : PluginBase
     [JsonProperty] public string Toy
     {
         get => _toy;
-        set { if (value != null && SetAndNotify(ref _toy, LovenseToys.Find(value).Key)) { NotifyOfPropertyChange(nameof(ToyName)); ApplyToy(); } }
+        set { if (value != null && SetAndNotify(ref _toy, LovenseToys.Find(value).Key)) { NotifyOfPropertyChange(nameof(ToyName)); NotifyOfPropertyChange(nameof(ToyDisplay)); ApplyToy(); } }
     }
     /// <summary>Model name reported to the game (GetToys / GetToyName).</summary>
     public string ToyName => LovenseToys.Find(_toy).ReportedName;
+    /// <summary>Toy name as the dropdown shows it ("Edge", "All functions"), for the read-only view under MFP's arrow.</summary>
+    public string ToyDisplay => LovenseToys.Find(_toy).Display;
 
     private void ApplyToy()
     {
@@ -350,7 +352,7 @@ public class LovenseOSRPlugin : PluginBase
 
     /// <summary>Settings format version, for one-time upgrades of saved configs.</summary>
     [JsonProperty] public int SettingsVersion { get; set; } = CurrentSettingsVersion;
-    private const int CurrentSettingsVersion = 4;
+    private const int CurrentSettingsVersion = 5;
 
     /// <summary>MFP loads/saves [JsonProperty] settings here; upgrade old configs before they are applied.</summary>
     public override void HandleSettings(JObject settings, SettingsAction action)
@@ -365,6 +367,7 @@ public class LovenseOSRPlugin : PluginBase
     /// v1 (no SettingsVersion) saved the old default toy "lush"; v2 defaults to "solace pro".
     /// v3: ports are empty unless the user typed one (the saved old defaults become empty again), and
     /// the single "Vibration axis" becomes a route of the vibration motors to that axis.
+    /// v4: toy name -> Toy dropdown. v5: routes left at the old defaults take the new ones.
     /// </summary>
     public static void UpgradeSettings(JObject settings)
     {
@@ -389,6 +392,14 @@ public class LovenseOSRPlugin : PluginBase
             if (settings["Toy"] == null)
                 settings["Toy"] = toy == null || toy.Key == "solace pro" ? LovenseToys.AllKey : toy.Key;
             settings.Remove("ToyName");
+        }
+        if (version < 5 && settings["Routes"] is JObject routes)
+        {
+            // New defaults (Thrusting/Depth on the stroke, Vibrate 1/2 on V0/V1, the rest off). Routes
+            // still exactly at the old defaults (everything on the stroke) were never chosen: drop them.
+            var untouched = Enumerable.Range(0, LovenseChannels.Count).All(c =>
+                string.Equals((string)routes[LovenseChannels.All[c].Key], LovenseChannels.OldDefaultRoute(c), StringComparison.OrdinalIgnoreCase));
+            if (untouched) settings.Remove("Routes");
         }
         settings["SettingsVersion"] = CurrentSettingsVersion;
     }
@@ -445,74 +456,6 @@ public class LovenseOSRPlugin : PluginBase
     }
 
     // ================================================================ buttons (Stylet actions)
-    /// <summary>
-    /// The plugin section has nothing to expand (all settings are behind the gear), so MFP's expand
-    /// arrow next to the header is hidden. MFP has no option for that, so the arrow is looked up in
-    /// MFP's window: the nearest button around our header that shows a chevron icon. If an MFP update
-    /// changes that and the arrow can't be found, it stays and the quick controls under it are shown.
-    /// </summary>
-    public void HeaderLoaded(object sender, System.Windows.RoutedEventArgs e)
-    {
-        if (sender is not System.Windows.DependencyObject header) return;
-        var arrows = FindExpandArrow(header);
-        if (arrows.Count > 0)
-        {
-            foreach (var arrow in arrows)
-            {
-                if (arrow.IsChecked == true) arrow.IsChecked = false; // section open: close it first (it is empty)
-                arrow.Visibility = System.Windows.Visibility.Collapsed;
-            }
-            ArrowHidden = true;
-        }
-        else
-        {
-            ArrowHidden = false;
-            if (!_arrowNoticeLogged) { _arrowNoticeLogged = true; AddLog("MFP's expand arrow could not be hidden; quick controls are under it instead."); }
-        }
-    }
-
-    private bool _arrowHidden;
-    private bool _arrowNoticeLogged;
-    public bool ArrowHidden
-    {
-        get => _arrowHidden;
-        private set { if (SetAndNotify(ref _arrowHidden, value)) NotifyOfPropertyChange(nameof(QuickControlsVisibility)); }
-    }
-    /// <summary>Fallback content under the arrow, only when the arrow could not be hidden.</summary>
-    public System.Windows.Visibility QuickControlsVisibility => _arrowHidden ? System.Windows.Visibility.Collapsed : System.Windows.Visibility.Visible;
-
-    /// <summary>MFP 1.34: the arrow is a small ToggleButton (36x36) in the section's header row, next to
-    /// (not inside) our header. Looked for from our header outwards, nearest first, so another section's
-    /// arrow is never picked.</summary>
-    private static List<System.Windows.Controls.Primitives.ToggleButton> FindExpandArrow(System.Windows.DependencyObject header)
-    {
-        static IEnumerable<System.Windows.DependencyObject> Descendants(System.Windows.DependencyObject root)
-        {
-            var count = System.Windows.Media.VisualTreeHelper.GetChildrenCount(root);
-            for (var i = 0; i < count; i++)
-            {
-                var child = System.Windows.Media.VisualTreeHelper.GetChild(root, i);
-                yield return child;
-                foreach (var d in Descendants(child)) yield return d;
-            }
-        }
-
-        var ours = new HashSet<System.Windows.DependencyObject>(Descendants(header)) { header };
-        var ancestors = new HashSet<System.Windows.DependencyObject>();
-        var level = header;
-        for (var up = 0; up < 6; up++)
-        {
-            level = System.Windows.Media.VisualTreeHelper.GetParent(level);
-            if (level == null) break;
-            ancestors.Add(level);
-            var found = Descendants(level).OfType<System.Windows.Controls.Primitives.ToggleButton>()
-                .Where(b => !ours.Contains(b) && !ancestors.Contains(b) && b.ActualWidth is > 0 and <= 48 && b.ActualHeight <= 48)
-                .ToList();
-            if (found.Count > 0) return found;
-        }
-        return [];
-    }
-
     private System.Windows.Window _settingsWindow;
 
     /// <summary>Opens the settings in their own window (the "SettingsContent" template of the panel's
@@ -576,6 +519,8 @@ public class LovenseOSRPlugin : PluginBase
                     _serverDirty = false;
                     RestartServers();
                 }
+                else if (DateTime.UtcNow >= _portRetryAt)
+                    RetryBusyPorts();
             }
             catch (Exception e) { AddLog("Server error: " + e.Message); }
 
@@ -585,9 +530,18 @@ public class LovenseOSRPlugin : PluginBase
         StopServers();
     }
 
+    /// <summary>A port that was in use is tried again every few seconds, quietly: when MFP reloads the
+    /// plugin the old copy may still hold the ports for a moment, and a second MFP (or Lovense Remote)
+    /// may be closed later. Ports that did start are left alone, so a connected game is not dropped.</summary>
+    private const double PortRetrySec = 3;
+    private DateTime _portRetryAt = DateTime.MaxValue;
+    private int _httpWanted, _httpsWanted;
+
     private void RestartServers()
     {
         StopServers();
+        _portRetryAt = DateTime.MaxValue;
+        _httpWanted = _httpsWanted = 0;
         if (!_enabled)
         {
             ServerStatus = "Disabled";
@@ -596,34 +550,66 @@ public class LovenseOSRPlugin : PluginBase
             return;
         }
 
+        _httpWanted = EffectiveHttpPort;
+        _httpsWanted = _httpsEnabled ? EffectiveHttpsPort : 0;
+        StartMissingServers(AddLog);
+    }
+
+    private void RetryBusyPorts()
+    {
+        _portRetryAt = DateTime.MaxValue;
+        if (!_enabled) return;
+        bool httpWas = _http != null, httpsWas = _https != null;
+        StartMissingServers(null);
+        if ((_http != null && !httpWas) || (_https != null && !httpsWas))
+            AddLog("A port that was in use is free now.");
+    }
+
+    /// <summary>Starts the wanted servers that are not running. log null = a quiet retry: nothing is
+    /// logged unless a server now starts.</summary>
+    private void StartMissingServers(Action<string> log)
+    {
+        var quiet = log == null;
+        Action<string> serverLog = quiet ? _ => { } : log;
         var address = _listenOnLan ? IPAddress.Any : IPAddress.Loopback;
         var parts = new List<string>();
-        bool httpOk = false, httpsOk = false;
+        var busy = false;
+        var started = false;
 
-        var httpPort = EffectiveHttpPort;
-        var httpsPort = EffectiveHttpsPort;
-        if (httpPort > 0)
+        if (_httpWanted > 0)
         {
-            _http = new LovenseHttpServer("HTTP", HandleRequest, AddLog);
-            httpOk = _http.Start(address, httpPort, null);
-            parts.Add(httpOk ? $"HTTP :{httpPort}" : $"HTTP :{httpPort} FAILED ({_http.Error})");
-        }
-
-        if (_httpsEnabled && httpsPort > 0)
-        {
-            try
+            if (_http == null)
             {
-                _cert ??= LovenseHttpServer.CreateSelfSignedCertificate();
-                _https = new LovenseHttpServer("HTTPS", HandleRequest, AddLog);
-                httpsOk = _https.Start(address, httpsPort, _cert);
-                parts.Add(httpsOk ? $"HTTPS :{httpsPort}" : $"HTTPS :{httpsPort} FAILED ({_https.Error})");
+                var server = new LovenseHttpServer("HTTP", HandleRequest, serverLog);
+                if (server.Start(address, _httpWanted, null)) { _http = server; started = true; }
+                else { busy |= server.InUse; server.Dispose(); parts.Add($"HTTP :{_httpWanted} FAILED ({server.Error})"); }
             }
-            catch (Exception e) { parts.Add("HTTPS FAILED (" + e.Message + ")"); }
+            if (_http != null) parts.Insert(0, $"HTTP :{_httpWanted}");
         }
+
+        if (_httpsWanted > 0)
+        {
+            if (_https == null)
+            {
+                try
+                {
+                    _cert ??= LovenseHttpServer.CreateSelfSignedCertificate();
+                    var server = new LovenseHttpServer("HTTPS", HandleRequest, serverLog);
+                    if (server.Start(address, _httpsWanted, _cert)) { _https = server; started = true; }
+                    else { busy |= server.InUse; server.Dispose(); parts.Add($"HTTPS :{_httpsWanted} FAILED ({server.Error})"); }
+                }
+                catch (Exception e) { parts.Add("HTTPS FAILED (" + e.Message + ")"); }
+            }
+            if (_https != null) parts.Add($"HTTPS :{_httpsWanted}");
+        }
+
+        if (busy) _portRetryAt = DateTime.UtcNow.AddSeconds(PortRetrySec);
+        if (quiet && !started) return;
 
         ServerStatus = (_listenOnLan ? "LAN " : "local ") + string.Join(", ", parts);
         AddLog("Listening: " + ServerStatus);
-        UpdateConnectInfo(httpOk ? httpPort : 0, httpsOk ? httpsPort : 0);
+        if (busy && !quiet) AddLog($"Trying the busy port again every {PortRetrySec:0} s.");
+        UpdateConnectInfo(_http != null ? _httpWanted : 0, _https != null ? _httpsWanted : 0);
     }
 
     /// <summary>Builds the "enter this in the game" text from the ports that really started.</summary>
@@ -936,7 +922,10 @@ public class LovenseOSRPlugin : PluginBase
     private void UpdateUi()
     {
         var s = Engine.Snapshot();
-        StatusText = _enabled ? (s.Mode == LovenseEngine.Mode.Idle ? "Waiting for game" : s.Mode.ToString()) : "Disabled";
+        StatusText = !_enabled ? "Disabled"
+            : s.Mode != LovenseEngine.Mode.Idle ? s.Mode.ToString()
+            : _http == null && _https == null ? "Port busy" // another program has the ports (retried every few seconds)
+            : "Waiting for game";
         Activity = s.Mode switch
         {
             LovenseEngine.Mode.Levels => (_motion.Level > 0 ? $"Stroke {_motion.Level * 20:0.#}/20  →  {_motion.CurrentHz:0.00} strokes/s" : "Stroke off") + AxisActivity(),
@@ -1015,6 +1004,45 @@ public sealed class LovenseRouteOption(string value, string display) : PropertyC
     public override string ToString() => Display;
 }
 
+/// <summary>A second colour that goes with the user's MFP theme: MFP sets the secondary colour equal to
+/// the primary one, so the primary colour's hue is turned around (blue -> orange), kept bright enough
+/// to read on a dark or light background.</summary>
+public static class LovenseAccent
+{
+    public static System.Windows.Media.Brush Brush()
+    {
+        var primary = System.Windows.Application.Current?.TryFindResource("PrimaryHueMidBrush") as System.Windows.Media.SolidColorBrush;
+        var brush = new System.Windows.Media.SolidColorBrush(Complement(primary?.Color ?? System.Windows.Media.Color.FromRgb(0x15, 0x83, 0xBA)));
+        brush.Freeze();
+        return brush;
+    }
+
+    public static System.Windows.Media.Color Complement(System.Windows.Media.Color c)
+    {
+        double r = c.R / 255.0, g = c.G / 255.0, b = c.B / 255.0;
+        double max = Math.Max(r, Math.Max(g, b)), min = Math.Min(r, Math.Min(g, b)), l = (max + min) / 2, d = max - min;
+        double h = 0, sat = 0;
+        if (d > 0)
+        {
+            sat = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+            h = max == r ? (g - b) / d + (g < b ? 6 : 0) : max == g ? (b - r) / d + 2 : (r - g) / d + 4;
+            h /= 6;
+        }
+        if (sat < 0.25) { h = 210 / 360.0; sat = 0.8; } // grey theme: comes out plain orange
+        h = (h + 0.5) % 1;
+        l = Math.Clamp(l, 0.55, 0.65);
+        static double Hue(double p, double q, double t)
+        {
+            if (t < 0) t += 1; if (t > 1) t -= 1;
+            return t < 1 / 6.0 ? p + (q - p) * 6 * t : t < 0.5 ? q : t < 2 / 3.0 ? p + (q - p) * (2 / 3.0 - t) * 6 : p;
+        }
+        var q2 = l < 0.5 ? l * (1 + sat) : l + sat - l * sat;
+        var p2 = 2 * l - q2;
+        byte To(double v) => (byte)Math.Round(Math.Clamp(v, 0, 1) * 255);
+        return System.Windows.Media.Color.FromRgb(To(Hue(p2, q2, h + 1 / 3.0)), To(Hue(p2, q2, h)), To(Hue(p2, q2, h - 1 / 3.0)));
+    }
+}
+
 /// <summary>One line of the routing table in the panel: a Lovense function and where it goes.</summary>
 public sealed class LovenseRouteRow : PropertyChangedBase
 {
@@ -1033,6 +1061,13 @@ public sealed class LovenseRouteRow : PropertyChangedBase
     }
 
     public int Channel { get; }
+    /// <summary>Grid cell width: Position (channel -1) spans both columns of the two-column grid.</summary>
+    public double CellWidth => Channel < 0 ? 528 : 260;
+    public double BarWidth => CellWidth - 10;
+    /// <summary>Position is drawn apart (accent colour, bold): it is a place, not an intensity.</summary>
+    public bool IsPosition => Channel < 0;
+    /// <summary>Position's colour: the opposite hue of the MFP theme colour (orange for a blue theme).</summary>
+    public System.Windows.Media.Brush AccentBrush => LovenseAccent.Brush();
     private string _label;
     /// <summary>"Vibrate" for a one-motor toy, "Vibrate 1" when the toy has more motors.</summary>
     public string Label { get => _label; set => SetAndNotify(ref _label, value); }
@@ -1073,9 +1108,12 @@ public sealed class LovenseRouteRow : PropertyChangedBase
         {
             if (string.IsNullOrWhiteSpace(value)) return; // the ComboBox briefly clears it while its options change
             if (!_wanted.Contains(value)) { _wanted = [.. _wanted, value]; Sync(); }
-            if (SetAndNotify(ref _target, value)) _changed?.Invoke();
+            if (SetAndNotify(ref _target, value)) { NotifyOfPropertyChange(nameof(TargetDisplay)); _changed?.Invoke(); }
         }
     }
+
+    /// <summary>Where this function goes, as text (read-only view under MFP's expand arrow).</summary>
+    public string TargetDisplay => Describe(_target, _strokeAxis);
 
     /// <summary>Panel text for a saved value: the stroke options name the axis they move.</summary>
     public static string Describe(string value, string strokeAxis)
@@ -1115,6 +1153,7 @@ public sealed class LovenseRouteRow : PropertyChangedBase
         while (Choices.Count > wanted.Count) Choices.RemoveAt(Choices.Count - 1);
         foreach (var c in Choices) c.Display = Describe(c.Value, axis);
         NotifyOfPropertyChange(nameof(Target)); // re-select once the entry exists
+        NotifyOfPropertyChange(nameof(TargetDisplay));
     });
 }
 
@@ -1669,9 +1708,21 @@ public static class LovenseChannels
     /// <summary>Position line only: positions go to whatever the stroker axis is.</summary>
     public const string StrokerAxis = "Stroker axis";
 
-    /// <summary>Everything strokes, Depth sets the stroke length, motors 2/3 go wherever motor 1 goes
-    /// (a plain Vibrate command drives every motor, so routing motor 1 is enough for one-motor toys).</summary>
+    /// <summary>Thrusting strokes, Depth sets the stroke length, vibration motors 1/2 go to V0/V1 and the
+    /// rest is off. (Games often send the same intensity on every function, and Lovense's 0-3 Pump then
+    /// reads far higher than the rest; with several functions on the stroke the strongest would win.)
+    /// A plain Vibrate drives every motor, so a one-motor toy's Vibrate goes to V0.</summary>
     public static string DefaultRoute(int channel) => channel switch
+    {
+        Thrusting => Stroke,
+        Depth => StrokeLength,
+        Vibrate1 => "V0",
+        Vibrate2 => "V1",
+        _ => Off,
+    };
+
+    /// <summary>Routes that were the defaults before v1.8 (everything on the stroke).</summary>
+    public static string OldDefaultRoute(int channel) => channel switch
     {
         Depth => StrokeLength,
         Vibrate2 or Vibrate3 => LikeMotor1,
@@ -2087,6 +2138,9 @@ public sealed class LovenseHttpServer : IDisposable
         _log = log ?? (_ => { });
     }
 
+    /// <summary>Start failed because another program holds the port.</summary>
+    public bool InUse { get; private set; }
+
     public bool Start(IPAddress address, int port, X509Certificate2 certificate)
     {
         _cert = certificate;
@@ -2097,7 +2151,8 @@ public sealed class LovenseHttpServer : IDisposable
         }
         catch (SocketException e)
         {
-            Error = e.SocketErrorCode == SocketError.AddressAlreadyInUse ? "port in use - is Lovense Remote running?" : e.Message;
+            InUse = e.SocketErrorCode == SocketError.AddressAlreadyInUse;
+            Error = InUse ? "port in use - is Lovense Remote (or a second MultiFunPlayer) running?" : e.Message;
             _log($"{_name} server could not start on port {port}: {Error}");
             return false;
         }

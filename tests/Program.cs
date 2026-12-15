@@ -35,11 +35,12 @@ internal static class Program
         Run("HTTP: game-like requests over keep-alive", HttpRequests).Wait();
         Run("HTTP: chunked body, CORS preflight, legacy GET", HttpOddRequests).Wait();
         Run("HTTPS: self-signed TLS works for a lenient client", HttpsRequests).Wait();
-        Run("HTTP: port in use is reported", PortInUse);
+        Run("HTTP: port in use is reported and can be retried", PortInUse);
+        Run("Panel: Position colour = opposite hue of the theme colour", AccentColor);
         Run("XAML: settings panel parses", XamlParses);
         Run("MFP's own plugin compiler accepts LovenseOSR.cs", MfpCompiler);
         Run("Panel: tells the user which IP and port to enter", ConnectInfoText);
-        Run("Settings: toy name becomes the Toy dropdown (old default = All functions)", SettingsUpgrade);
+        Run("Settings: toy name becomes the Toy dropdown; old default routes take the new ones", SettingsUpgrade);
         Run("Settings: v3 - default ports cleared, vibration axis becomes routes", SettingsUpgradeV3);
         Run("Panel: port box - empty = default, typed port kept, junk rejected", PortText);
         Run("Motion: Position line can go to another axis or Off", MotionPositionAxis);
@@ -98,7 +99,7 @@ internal static class Program
     {
         var old = JObject.Parse("{\"ToyName\":\"lush\",\"HttpPort\":20010}");
         LovenseOSRPlugin.UpgradeSettings(old);
-        Check((string)old["Toy"] == "all" && old["ToyName"] == null && (int)old["SettingsVersion"] == 4, "v1 lush -> old default -> All functions: " + old);
+        Check((string)old["Toy"] == "all" && old["ToyName"] == null && (int)old["SettingsVersion"] == 5, "v1 lush -> old default -> All functions: " + old);
         var chosen = JObject.Parse("{\"ToyName\":\"lush\",\"SettingsVersion\":2}");
         LovenseOSRPlugin.UpgradeSettings(chosen);
         Check((string)chosen["Toy"] == "lush", "v2 lush is the user's choice: Lush toy");
@@ -111,6 +112,15 @@ internal static class Program
         var pro = JObject.Parse("{\"ToyName\":\"solace pro\",\"SettingsVersion\":3}");
         LovenseOSRPlugin.UpgradeSettings(pro);
         Check((string)pro["Toy"] == "all", "old default solace pro (which reported everything) -> All functions");
+        var oldRoutes = JObject.Parse("{\"SettingsVersion\":4,\"Routes\":{\"Vibrate1\":\"Stroke\",\"Vibrate2\":\"Like motor 1\",\"Vibrate3\":\"Like motor 1\",\"Rotate\":\"Stroke\",\"Thrusting\":\"Stroke\",\"Oscillate\":\"Stroke\",\"Pump\":\"Stroke\",\"Suction\":\"Stroke\",\"Fingering\":\"Stroke\",\"Depth\":\"Stroke length\"}}");
+        LovenseOSRPlugin.UpgradeSettings(oldRoutes);
+        Check(oldRoutes["Routes"] == null, "v5: routes at the old defaults are dropped (new defaults apply)");
+        var p5 = new LovenseOSRPlugin();
+        JsonConvert.PopulateObject(oldRoutes.ToString(), p5);
+        Check(p5.RouteRows[LovenseChannels.Pump].Target == "Off" && p5.RouteRows[LovenseChannels.Vibrate1].Target == "V0", "upgraded config loads the new defaults");
+        var ownRoutes = JObject.Parse("{\"SettingsVersion\":4,\"Routes\":{\"Vibrate1\":\"V0\",\"Pump\":\"Stroke\"}}");
+        LovenseOSRPlugin.UpgradeSettings(ownRoutes);
+        Check((string)ownRoutes["Routes"]["Vibrate1"] == "V0", "v5: routes the user changed are kept");
     }
 
     private sealed class FakeClock { public double Ms; }
@@ -411,10 +421,15 @@ internal static class Program
         Near(outs.Single(o => o.Axis == "V1").Value, 0.3, "motor 2 -> V1");
         Check(outs.Any(o => o.Axis == "L0"), "thrusting strokes L0");
         Near(m.Level, 0.5, "stroke speed from thrusting only (vibration not mixed in)");
-        // Default: motors 2/3 follow motor 1, so a plain Vibrate (all motors) only reaches V0, never the stroke.
-        var one = new LovenseMotion { Routes = Route(("Vibrate1", "V0")), LevelSmoothingSec = 0 };
+        // Motors 2/3 set to Like Vibrate 1: a plain Vibrate (all motors) only reaches V0, never the stroke.
+        var one = new LovenseMotion { Routes = Route(("Vibrate1", "V0"), ("Vibrate2", "Like motor 1"), ("Vibrate3", "Like motor 1")), LevelSmoothingSec = 0 };
         var o1 = one.Tick(Channels((LovenseChannels.Vibrate1, 0.5), (LovenseChannels.Vibrate2, 0.5), (LovenseChannels.Vibrate3, 0.5)), 0.02, 0.02);
         Check(o1.Count == 1 && o1[0].Axis == "V0", "plain Vibrate -> V0 only: " + string.Join(",", o1.Select(o => o.Axis)));
+        // New defaults: a plain Vibrate drives both motors -> V0 and V1; Pump (off) does nothing.
+        var def = new LovenseMotion { Routes = Route(), LevelSmoothingSec = 0 };
+        var od = def.Tick(Channels((LovenseChannels.Vibrate1, 0.1), (LovenseChannels.Vibrate2, 0.1), (LovenseChannels.Vibrate3, 0.1), (LovenseChannels.Pump, 0.33), (LovenseChannels.Thrusting, 0.1)), 0.02, 0.02);
+        Check(od.Any(o => o.Axis == "V0") && od.Any(o => o.Axis == "V1") && !od.Any(o => o.Axis == "V2"), "default: Vibrate -> V0 + V1: " + string.Join(",", od.Select(o => o.Axis)));
+        Near(def.Level, 0.1, "default: stroke speed from Thrusting only, Pump's higher 0-3 value ignored");
         // Two channels on one axis: the stronger wins.
         var both = new LovenseMotion { Routes = Route(("Vibrate1", "V0"), ("Rotate", "V0")), LevelSmoothingSec = 0 };
         Near(both.Tick(Channels((LovenseChannels.Vibrate1, 0.2), (LovenseChannels.Rotate, 0.6)), 0.02, 0.02).Single(o => o.Axis == "V0").Value, 0.6, "max on shared axis");
@@ -557,7 +572,12 @@ internal static class Program
         JsonConvert.PopulateObject("{\"Routes\":{\"Rotate\":\"R9\",\"Pump\":\"Stroke length\"},\"AxisName\":\"\"}", c);
         Check(c.RouteRows[LovenseChannels.Rotate].Options.Contains("R9") && c.RouteRows[LovenseChannels.Rotate].Target == "R9", "unknown saved axis stays selectable");
         Check(c.RouteRows[LovenseChannels.Pump].Target == "Stroke", "Stroke length only for Depth");
-        Check(c.RouteRows[LovenseChannels.Vibrate2].Target == "Like motor 1" && !c.RouteRows[LovenseChannels.Vibrate1].Options.Contains("Like motor 1"), "motor 2 defaults to motor 1's route");
+        Check(c.RouteRows[LovenseChannels.Vibrate2].Options.Contains("Like motor 1") && !c.RouteRows[LovenseChannels.Vibrate1].Options.Contains("Like motor 1"), "only motors 2/3 offer Like Vibrate 1");
+        var fresh = new LovenseOSRPlugin();
+        string T(int ch) => fresh.RouteRows[ch].Target;
+        Check(T(LovenseChannels.Thrusting) == "Stroke" && T(LovenseChannels.Depth) == "Stroke length" && T(LovenseChannels.Vibrate1) == "V0" && T(LovenseChannels.Vibrate2) == "V1"
+              && T(LovenseChannels.Pump) == "Off" && T(LovenseChannels.Rotate) == "Off" && T(LovenseChannels.Vibrate3) == "Off" && fresh.PositionRow.Target == "Stroker axis",
+              "defaults: Position, Thrusting, Depth on the stroker; Vibrate 1/2 -> V0/V1; the rest off");
         Check(c.StrokeAxisChoice == "Off" && c.RoutingInfo.Contains("No Stroker Axis"), "no stroke axis warning: " + c.RoutingInfo);
         c.AxisName = "R9";
         Check(c.RouteRows[LovenseChannels.Rotate].Target == "Stroke" && string.IsNullOrEmpty(c.RoutingInfo), "a function on the new stroke axis becomes Speed → R9: " + c.RoutingInfo);
@@ -743,6 +763,14 @@ internal static class Program
         Console.WriteLine("      (compiled OK; build-up outside MFP failed as expected: " + ex.GetType().Name + ": " + (ex.InnerException?.Message ?? ex.Message).Split('\n')[0] + ")");
     }
 
+    private static void AccentColor()
+    {
+        var c = LovenseAccent.Complement(System.Windows.Media.Color.FromRgb(0x15, 0x83, 0xBA));
+        Check(c.R > c.B && c.R > 0xC0, $"blue theme -> orange, got #{c.R:X2}{c.G:X2}{c.B:X2}");
+        var g = LovenseAccent.Complement(System.Windows.Media.Color.FromRgb(0x80, 0x80, 0x80));
+        Check(g.R > g.B, "grey theme -> orange");
+    }
+
     private static void PortInUse()
     {
         var (server, _, port) = StartServer(false);
@@ -750,5 +778,11 @@ internal static class Program
         var second = new LovenseHttpServer("HTTP", r => null, _ => { });
         Check(!second.Start(IPAddress.Loopback, port, null), "second bind must fail");
         Check(second.Error.Contains("in use"), "error text: " + second.Error);
+        Check(second.InUse, "InUse must be set so the plugin retries the port");
+        second.Dispose(); // a server that never started can be disposed
+        server.Dispose();
+        var third = new LovenseHttpServer("HTTP", r => null, _ => { });
+        Check(third.Start(IPAddress.Loopback, port, null), "port must be usable again once freed");
+        third.Dispose();
     }
 }
