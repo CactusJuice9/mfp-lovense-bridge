@@ -33,6 +33,7 @@ by **CactusJuice** · [MIT license](LICENSE) · <https://github.com/CactusJuice9
 | MFP 1.34.7, v1.1 routing | **Tested live**: typed port saved and used, empty box shows the default; `Vibrate1:20,Vibrate2:10,Thrusting:10` → V0 100 %, V1 50 %, L0 stroking at 1.5/s, all three axes handed back after Stop |
 | MFP 1.32.1 (latest public release) | **Not supported**: the plugin doesn't compile there |
 | Third Crisis | **Tested with the real game** |
+| Steam Deck / SteamOS (GE-Proton11-6, MFP 1.34.7) | **Tested live**: HTTP and HTTPS both work, and game commands drive L0 and V0 |
 | Real OSR hardware | Not tested yet (no device connected) |
 
 ## Install
