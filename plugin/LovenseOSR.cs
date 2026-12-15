@@ -8,6 +8,7 @@
 #:reference System.Net.Primitives
 #:reference System.Net.Security
 #:reference System.Security.Cryptography
+#:reference System.Security.Cryptography.Pkcs
 #:reference System.Net.NetworkInformation
 // ---------------------------------------------------------------------------------------------
 //  LovenseOSR — MultiFunPlayer plugin
@@ -37,6 +38,7 @@ using System.Net.Security;
 using System.Net.Sockets;
 using System.Security.Authentication;
 using System.Security.Cryptography;
+using System.Security.Cryptography.Pkcs;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 
@@ -2264,6 +2266,13 @@ public sealed class LovenseHttpServer : IDisposable
     /// certificates will refuse it; games that accept any certificate will work.</summary>
     public static X509Certificate2 CreateSelfSignedCertificate()
     {
+        try { return CreateSelfSignedCertificate(false); }
+        catch (CryptographicException) { return CreateSelfSignedCertificate(true); } // Wine / Proton
+    }
+
+    /// <param name="managedPfx">Build the PFX in managed code, for Wine / Proton (see <see cref="BuildPfxManaged"/>).</param>
+    internal static X509Certificate2 CreateSelfSignedCertificate(bool managedPfx)
+    {
         using var rsa = RSA.Create(2048);
         var request = new CertificateRequest("CN=127-0-0-1.lovense.club", rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
         var san = new SubjectAlternativeNameBuilder();
@@ -2275,9 +2284,39 @@ public sealed class LovenseHttpServer : IDisposable
         request.CertificateExtensions.Add(new X509BasicConstraintsExtension(false, false, 0, false));
         request.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension([new Oid("1.3.6.1.5.5.7.3.1")], false));
 
-        using var cert = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddYears(5));
+        var notBefore = DateTimeOffset.UtcNow.AddDays(-1);
+        var notAfter = DateTimeOffset.UtcNow.AddYears(5);
+        if (managedPfx) return BuildPfxManaged(request, rsa, notBefore, notAfter);
+
+        using var cert = request.CreateSelfSigned(notBefore, notAfter);
         // SslStream on Windows needs the key in a persisted-style container: round-trip through PFX.
         return X509CertificateLoader.LoadPkcs12(cert.Export(X509ContentType.Pfx), null);
+    }
+
+    /// <summary>Wine / Proton can't attach an in-memory (CNG) key to a certificate (CreateSelfSigned throws
+    /// "Success."), so sign the certificate without its key and put both into a PFX in managed code.
+    /// 3DES because Wine also fails the key derivation AES-encrypted PFX files need; the PFX never
+    /// leaves memory.</summary>
+    private static X509Certificate2 BuildPfxManaged(CertificateRequest request, RSA rsa, DateTimeOffset notBefore, DateTimeOffset notAfter)
+    {
+        var serial = RandomNumberGenerator.GetBytes(16);
+        serial[0] = (byte)((serial[0] & 0x7F) | 0x40); // positive, no leading zero
+        var signer = X509SignatureGenerator.CreateForRSA(rsa, RSASignaturePadding.Pkcs1);
+        using var cert = request.Create(request.SubjectName, signer, notBefore, notAfter, serial);
+
+        var password = Convert.ToHexString(RandomNumberGenerator.GetBytes(16));
+        var pbe = new PbeParameters(PbeEncryptionAlgorithm.TripleDes3KeyPkcs12, HashAlgorithmName.SHA1, 2000);
+        var keyId = new Pkcs9LocalKeyId([1]); // ties the key to the certificate
+        var keys = new Pkcs12SafeContents();
+        keys.AddShroudedKey(rsa, password, pbe).Attributes.Add(keyId);
+        var certs = new Pkcs12SafeContents();
+        certs.AddCertificate(cert).Attributes.Add(keyId);
+
+        var pfx = new Pkcs12Builder();
+        pfx.AddSafeContentsEncrypted(certs, password, pbe);
+        pfx.AddSafeContentsUnencrypted(keys); // the key itself is already encrypted (shrouded)
+        pfx.SealWithMac(password, HashAlgorithmName.SHA1, 2000);
+        return X509CertificateLoader.LoadPkcs12(pfx.Encode(), password);
     }
 
     public void Dispose()

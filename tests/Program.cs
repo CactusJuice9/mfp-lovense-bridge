@@ -34,7 +34,8 @@ internal static class Program
         Run("Motion: channel routed to the stroke axis is ignored", MotionConflict);
         Run("HTTP: game-like requests over keep-alive", HttpRequests).Wait();
         Run("HTTP: chunked body, CORS preflight, legacy GET", HttpOddRequests).Wait();
-        Run("HTTPS: self-signed TLS works for a lenient client", HttpsRequests).Wait();
+        Run("HTTPS: self-signed TLS works for a lenient client", () => HttpsRequests(false)).Wait();
+        Run("HTTPS: Wine / Proton fallback certificate works too", () => HttpsRequests(true)).Wait();
         Run("HTTP: port in use is reported and can be retried", PortInUse);
         Run("Panel: Position colour = opposite hue of the theme colour", AccentColor);
         Run("XAML: settings panel parses", XamlParses);
@@ -626,12 +627,12 @@ internal static class Program
         return port;
     }
 
-    private static (LovenseHttpServer, LovenseEngine, int) StartServer(bool tls)
+    private static (LovenseHttpServer, LovenseEngine, int) StartServer(bool tls, bool managedPfx = false)
     {
         var engine = new LovenseEngine();
         var port = FreePort();
         var server = new LovenseHttpServer(tls ? "HTTPS" : "HTTP", r => LovenseRouter.Route(engine, r), Console.WriteLine);
-        var cert = tls ? LovenseHttpServer.CreateSelfSignedCertificate() : null;
+        var cert = tls ? LovenseHttpServer.CreateSelfSignedCertificate(managedPfx) : null;
         Check(server.Start(IPAddress.Loopback, port, cert), "server start: " + server.Error);
         return (server, engine, port);
     }
@@ -698,9 +699,9 @@ internal static class Program
         Check((int)bad["code"] == 404, "bad json -> error code in body");
     }
 
-    private static async Task HttpsRequests()
+    private static async Task HttpsRequests(bool managedPfx)
     {
-        var (server, _, port) = StartServer(true);
+        var (server, _, port) = StartServer(true, managedPfx);
         using var _s = server;
         using var handler = new HttpClientHandler { ServerCertificateCustomValidationCallback = (_, _, _, _) => true };
         using var http = new HttpClient(handler);

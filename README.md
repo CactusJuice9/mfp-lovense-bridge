@@ -170,6 +170,9 @@ Some games only talk HTTPS to Lovense Remote (`https://127-0-0-1.lovense.club:30
 serves HTTPS with a self-signed certificate; a game that accepts any certificate works, a game that
 checks it will fail the handshake (the log says so). Prefer the HTTP port whenever the game allows it.
 
+Under Wine / Proton the usual way to create that certificate fails, so the plugin builds it another way
+there by itself; nothing to set.
+
 ## Troubleshooting
 
 * **Nothing moves** — open `http://127.0.0.1:20010/status`: `mode` should change when the game
@@ -187,7 +190,7 @@ checks it will fail the handshake (the log says so). Prefer the HTTP port whenev
 * `tests/` — console self-tests: `cd tests && dotnet run`. They compile the plugin against the
   installed MFP DLLs with MFP's global usings, run MFP's own internal plugin compiler on it, parse
   the XAML, and test the command engine, the stroke generator and the HTTP/HTTPS server with
-  simulated game requests, plus routing, settings migration and save/load (33 tests).
+  simulated game requests, plus routing, settings migration and save/load (36 tests).
   MFP 1.34.7 is built on .NET 11; until a .NET 11 *SDK* is installed (the runtime alone is not
   enough) the tests build against the 1.34.4 DLLs (`-p:MfpVersion=1.34.7 -p:TestTfm=net11.0-windows` once it is).
 * MFP plugin API notes (1.34.x): `Axis::Value::Set(axis, value, duration, DeviceAxisUpdateType)` —
