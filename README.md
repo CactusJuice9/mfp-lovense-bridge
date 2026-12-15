@@ -15,7 +15,7 @@ In MFP the plugin is just its header bar: on/off, status, the IP and port to ent
 
 The settings have their own window (in MFP's theme colours, frame included), so MFP's window doesn't grow:
 
-![The LovenseOSR settings window: toy dropdown, Stroker axis L0, every function routed, live bars showing what a game sends](docs/panel.png)
+![The LovenseOSR settings window: toy dropdown, Stroker axis L0, the default routing, live bars showing what a game sends](docs/panel.png)
 
 Inspired by [LR_spoofer](https://github.com/mistletinn/LR_spoofer) (which forwards to Intiface).
 
